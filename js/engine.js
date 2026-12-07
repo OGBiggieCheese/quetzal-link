@@ -73,9 +73,9 @@ export class Engine {
     return this.M.HEAP16.slice(ptr >> 1, (ptr >> 1) + frames * 2);
   }
 
-  audioRate() {
-    this.M._mgs_set_audio_source(1);
-    return this.M._mgs_get_audio_rate();
+  // Frecuencia de muestreo de esa consola.
+  audioRate(seat) {
+    return this.M._mgs_player_rate(seat);
   }
 
   exportSave(seat) {
