@@ -79,10 +79,13 @@
   <div id="stage">
     <figure id="main-screen">
       <canvas id="main-canvas" width="240" height="160"></canvas>
+      <div id="danmaku" aria-hidden="true"></div>
       <figcaption id="main-label"></figcaption>
     </figure>
     <div id="thumbs"></div>
   </div>
+  <ul id="team" aria-label="Equipo de la pantalla que miras"></ul>
+  <button id="battle" type="button" hidden></button>
 
   <aside id="panel" hidden>
     <h2>Cable</h2>
@@ -107,7 +110,7 @@
     <div class="actions"><button data-key="b">B</button><button data-key="a">A</button></div>
     <div class="system"><button data-key="select">SELECT</button><button data-key="start">START</button></div>
   </div>
-  <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando.</p>
+  <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando. T = escribir en el chat.</p>
 </main>
 
 <p id="status" role="status" hidden></p>

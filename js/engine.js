@@ -85,6 +85,17 @@ export class Engine {
     return this.M.HEAPU8.slice(ptr, ptr + size);
   }
 
+  // Vistas de solo lectura de la RAM de una consola.
+  wram(seat) {
+    const ptr = this.M._mgs_wram(seat);
+    return this.M.HEAPU8.subarray(ptr, ptr + 0x40000);
+  }
+
+  iwram(seat) {
+    const ptr = this.M._mgs_iwram(seat);
+    return this.M.HEAPU8.subarray(ptr, ptr + 0x8000);
+  }
+
   holdClock(ms) {
     this.M._mgs_hold_clock(ms);
   }

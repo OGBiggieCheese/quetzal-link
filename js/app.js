@@ -19,6 +19,7 @@ let writing = Promise.resolve(); // las copias se escriben de una en una
 let noticeTimer = 0;
 let source = null; // motor con fotogramas pendientes de dibujar
 let paints = 0;
+let teams = []; // equipo y combate de cada asiento
 
 function show(id) {
   for (const view of ['home', 'lobby', 'game']) $(view).hidden = view !== id;
@@ -106,7 +107,7 @@ function buildScreens(count) {
     caption.textContent = seat === mySeat ? `${names[seat]} (tú)` : names[seat];
     figure.append(canvas, caption);
     figure.onclick = () => watch(seat);
-    return { canvas, ctx, figure, label: caption.textContent, image: ctx.createImageData(WIDTH, HEIGHT) };
+    return { canvas, ctx, figure, caption, label: caption.textContent, image: ctx.createImageData(WIDTH, HEIGHT) };
   });
   $('thumbs').replaceChildren(...screens.map((s) => s.figure));
 }
@@ -115,7 +116,7 @@ function buildScreens(count) {
 function watch(seat) {
   watching = seat;
   screens.forEach((s, i) => { s.figure.hidden = i === seat; });
-  $('main-label').textContent = screens[seat].label;
+  drawTeams();
   paintMain();
   room?.watch(seat);
 }
@@ -145,6 +146,81 @@ function paint() {
   paintMain();
 }
 requestAnimationFrame(paint);
+
+// ---- Equipos y combates ----
+
+function drawTeams() {
+  screens.forEach((s, seat) => {
+    s.caption.textContent = teams[seat]?.battle ? `⚔ ${s.label} · en combate` : s.label;
+  });
+  if (screens[watching]) $('main-label').textContent = screens[watching].caption.textContent;
+  const list = teams[watching]?.team || [];
+  $('team').replaceChildren(...list.map((mon) => {
+    const item = document.createElement('li');
+    item.className = mon.hp ? '' : 'fainted';
+    item.title = mon.species;
+    const name = Object.assign(document.createElement('b'), { textContent: mon.name });
+    const info = Object.assign(document.createElement('span'), { textContent: `Nv ${mon.level} · ${mon.hp}/${mon.max}` });
+    const bar = document.createElement('meter');
+    Object.assign(bar, { min: 0, max: mon.max, low: mon.max * 0.2, high: mon.max * 0.5, optimum: mon.max, value: mon.hp });
+    item.append(name, info, bar);
+    return item;
+  }));
+}
+
+function showTeams(next) {
+  next.forEach((entry, seat) => {
+    if (seat !== mySeat && entry?.battle && !teams[seat]?.battle) alertBattle(seat);
+  });
+  teams = next;
+  drawTeams();
+}
+
+function alertBattle(seat) {
+  const toast = $('battle');
+  toast.textContent = `⚔ ${names[seat]} está en combate · tocar para ver`;
+  toast.hidden = false;
+  toast.onclick = () => { watch(seat); toast.hidden = true; };
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
+}
+
+// ---- Mensajes sobre la pantalla ----
+
+const LANES = 6;
+const COLORS = ['#ffffff', '#ffe66d', '#7ee8fa', '#ff9ecb'];
+const laneBusyUntil = new Array(LANES).fill(0);
+
+// Cruza de derecha a izquierda por la fila que lleve más tiempo libre.
+function fly(from, text) {
+  const layer = $('danmaku');
+  if (!layer.clientWidth || layer.childElementCount > 30) return;
+  const item = document.createElement('span');
+  item.textContent = text;
+  item.title = from;
+  item.style.color = COLORS[Math.max(0, names.indexOf(from)) % COLORS.length];
+  const now = performance.now();
+  const lane = laneBusyUntil.indexOf(Math.min(...laneBusyUntil));
+  item.style.top = `${(lane * 100) / LANES}%`;
+  layer.append(item);
+  const distance = layer.clientWidth + item.offsetWidth;
+  const duration = 6000;
+  laneBusyUntil[lane] = now + (duration * (item.offsetWidth + 24)) / distance;
+  item.animate(
+    [{ transform: `translateX(${layer.clientWidth}px)` }, { transform: `translateX(${-item.offsetWidth}px)` }],
+    { duration, easing: 'linear' },
+  ).onfinish = () => item.remove();
+}
+
+// T abre el chat sin soltar el teclado.
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyT' || $('game').hidden || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  e.preventDefault();
+  $('panel').hidden = false;
+  $('toggle-panel').textContent = 'Cable y chat';
+  $('chat-input').focus();
+});
+$('chat-input').addEventListener('keydown', (e) => { if (e.key === 'Escape') e.target.blur(); });
 
 // ---- Cable ----
 
@@ -188,6 +264,7 @@ const ui = {
     mySeat = seat;
     names = list;
     show('game');
+    teams = [];
     buildScreens(list.length);
     watch(seat);
     drawCable(groups);
@@ -204,7 +281,9 @@ const ui = {
   },
   audio: (pcm, rate, channels) => audio.play(pcm, rate, channels),
   cable: drawCable,
+  teams: showTeams,
   chat({ from, text }) {
+    if (from !== 'Sala') fly(from, text);
     const item = document.createElement('li');
     item.append(Object.assign(document.createElement('b'), { textContent: `${from}: ` }), text);
     $('chat-log').append(item);
@@ -318,6 +397,7 @@ $('chat-form').onsubmit = (e) => {
   const text = $('chat-input').value.trim();
   if (text) room.chat(text);
   $('chat-input').value = '';
+  $('chat-input').blur(); // las teclas vuelven al juego
 };
 document.addEventListener('pointerdown', () => { if (room) audio.unlock(); });
 window.addEventListener('beforeunload', (e) => {
