@@ -15,7 +15,7 @@ export async function loadEngine() {
   }
   return M;
 }
-const RESERVE = 440 * 1024 * 1024;
+const RESERVE = 508 * 1024 * 1024;
 
 export class Engine {
   constructor(M) {

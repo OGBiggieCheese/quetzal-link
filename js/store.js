@@ -45,6 +45,13 @@ export async function putSave(bytes) {
   await putFile('save', { bytes, date: Date.now() });
 }
 
+// Deja el dispositivo sin partida; la que había queda en el historial.
+export async function removeSave() {
+  const previous = await getFile('save');
+  if (previous) await tx('history', 'readwrite', (s) => s.add(previous));
+  await tx('files', 'readwrite', (s) => s.delete('save'));
+}
+
 // Copias de las partidas de los amigos, que guarda el anfitrión. Se conservan
 // las últimas versiones de cada uno.
 const FRIEND = 'friend:';
