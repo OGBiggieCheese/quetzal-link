@@ -82,9 +82,13 @@
       <div id="danmaku" aria-hidden="true"></div>
       <figcaption id="main-label"></figcaption>
     </figure>
-    <div id="thumbs"></div>
+    <!-- En móvil horizontal esto es el cajón que sale por la derecha. -->
+    <div id="side">
+      <div id="thumbs"></div>
+      <ul id="team" aria-label="Equipo de la pantalla que miras"></ul>
+    </div>
   </div>
-  <ul id="team" aria-label="Equipo de la pantalla que miras"></ul>
+  <button id="edge" type="button" aria-label="Pantallas de tus amigos" aria-controls="side" aria-expanded="false"><span></span></button>
   <button id="battle" type="button" hidden></button>
 
   <aside id="panel" hidden>
@@ -101,7 +105,7 @@
   </aside>
 
   <div id="touch">
-    <div class="shoulders"><button data-key="l">L</button><button data-key="r">R</button></div>
+    <div class="shoulders"><button data-key="l">L</button><button id="menu" type="button" aria-label="Menú">≡</button><button data-key="r">R</button></div>
     <div class="dpad">
       <button data-key="up left"></button><button data-key="up">▲</button><button data-key="up right"></button>
       <button data-key="left">◀</button><span></span><button data-key="right">▶</button>
