@@ -377,9 +377,8 @@ export class HostRoom extends Room {
     this.cableChange = null;
     this.step(net.readRecord(record, this.engine.count));
     this.history[this.frames % HISTORY] = record;
-    const rate = this.engine.audioRate();
-    this.ui.audio(this.engine.audio(0), rate, 2);
-    if (this.mode === 'video') this.sendAudio(rate);
+    this.ui.audio(this.engine.audio(0), this.engine.audioRate(0), 2);
+    if (this.mode === 'video') this.sendAudio();
     else if (this.frames % HASH_EVERY === 0) this.broadcast({ t: 'hash', n: this.frames, h: this.engine.hash() });
   }
 
@@ -399,7 +398,7 @@ export class HostRoom extends Room {
     }
   }
 
-  sendAudio(rate) {
+  sendAudio() {
     for (const g of this.guests) {
       if (g.gone) continue;
       const chunks = this.audioChunks[g.seat];
@@ -408,7 +407,7 @@ export class HostRoom extends Room {
       const pcm = new Int16Array(chunks.reduce((total, c) => total + c.length, 0));
       chunks.reduce((offset, c) => { pcm.set(c, offset); return offset + c.length; }, 0);
       chunks.length = 0;
-      net.sendPacket(g.link, net.packAudio(++this.sequence, rate, pcm));
+      net.sendPacket(g.link, net.packAudio(++this.sequence, this.engine.audioRate(g.seat), pcm));
     }
   }
 
@@ -735,7 +734,7 @@ export class GuestRoom extends Room {
       if (paced) this.accumulator -= stepMs;
       this.step(net.readRecord(this.queue.shift(), this.engine.count));
       ran++;
-      this.ui.audio(this.engine.audio(this.seat), this.engine.audioRate(), 2);
+      this.ui.audio(this.engine.audio(this.seat), this.engine.audioRate(this.seat), 2);
       if (this.frames % HASH_EVERY === 0) {
         this.myHashes.set(this.frames, this.engine.hash());
         this.checkHash(this.frames);

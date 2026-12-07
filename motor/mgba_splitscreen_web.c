@@ -1111,3 +1111,13 @@ uint8_t* mgs_iwram(int player) {
 	struct GBA* gba = g_players[player].core->board;
 	return (uint8_t*) gba->memory.iwram;
 }
+
+/* Each console has its own sample rate (games change it at run time), so audio
+ * must be played at the rate of the console it came from. */
+EMSCRIPTEN_KEEPALIVE
+unsigned mgs_player_rate(int player) {
+	if (player < 0 || player >= g_count || !g_players[player].running) {
+		return 32768;
+	}
+	return g_players[player].core->audioSampleRate(g_players[player].core);
+}
