@@ -67,6 +67,7 @@ $('save-file').onchange = async (e) => {
     return;
   }
   await store.putSave(bytes);
+  await dropSession();
   status('');
   refreshFiles();
 };
@@ -88,6 +89,7 @@ $('save-restore').onclick = async () => {
   const entry = (await store.history())[$('save-history').value];
   if (!entry || !confirm('¿Usar esta versión como tu partida actual? La actual quedará en el historial.')) return;
   await store.putSave(entry.bytes);
+  await dropSession();
   refreshFiles();
 };
 
@@ -98,6 +100,7 @@ $('save-pc').onclick = async () => {
   if (!bytes) { status('No hay copia en el PC con ese nombre'); return; }
   if (!confirm('¿Sustituir la partida de este dispositivo por la última copia del PC? La actual quedará en el historial.')) return;
   await store.putSave(bytes);
+  await dropSession();
   status('');
   refreshFiles();
 };
@@ -232,8 +235,100 @@ function drawCaptions() {
   if (screens[watching]) $('main-label').replaceChildren(...[...screens[watching].caption.childNodes].map((node) => node.cloneNode(true)));
 }
 
+const money = (value) => `₽ ${value.toLocaleString('es')}`;
+
+// Ficha del jugador cuya pantalla se mira.
+function drawTrainer() {
+  const card = teams[watching]?.trainer;
+  $('trainer').hidden = !card;
+  if (!card) return;
+  const name = Object.assign(document.createElement('b'), { textContent: names[watching] });
+  name.style.color = colorOf(watching);
+  $('trainer').replaceChildren(name, ` · 🏅 ${card.badges}/8 · ${money(card.money)} · ${card.hours} h ${card.minutes} min`);
+}
+
+// ---- Resumen de la sesión ----
+
+// Se guarda en la pestaña: recargar no lo pone a cero.
+let tally = null; // { code, since, players: { nombre: {...} } }
+
+function startTally(code) {
+  if (tally?.code === code) return;
+  try {
+    tally = JSON.parse(sessionStorage.getItem(`summary:${code}`));
+  } catch (_) {
+    tally = null;
+  }
+  tally ||= { code, since: Date.now(), players: {} };
+}
+
+// Compara cada lectura de equipos con lo que se vio antes.
+function countSession(next) {
+  if (!tally) return;
+  next.forEach((entry, seat) => {
+    if (!entry || !names[seat]) return;
+    const player = tally.players[names[seat]] ||= { battles: 0, faints: 0, mons: {}, battle: false, badges: null, gained: 0 };
+    if (entry.battle && !player.battle) player.battles++;
+    player.battle = entry.battle;
+    for (const mon of entry.team) {
+      const seen = player.mons[mon.id] ||= { first: mon.level, top: mon.level, hp: mon.hp };
+      seen.top = Math.max(seen.top, mon.level);
+      if (seen.hp > 0 && mon.hp === 0) player.faints++;
+      seen.hp = mon.hp;
+    }
+    if (entry.trainer) {
+      player.badges ??= entry.trainer.badges;
+      player.gained = Math.max(player.gained, entry.trainer.badges - player.badges);
+    }
+  });
+  sessionStorage.setItem(`summary:${tally.code}`, JSON.stringify(tally));
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function summaryLines() {
+  return Object.entries(tally?.players || {}).map(([name, p]) => {
+    const levels = Object.values(p.mons).reduce((total, m) => total + m.top - m.first, 0);
+    const parts = [
+      plural(p.battles, 'combate', 'combates'),
+      plural(levels, 'nivel subido', 'niveles subidos'),
+      plural(p.faints, 'debilitado', 'debilitados'),
+    ];
+    if (p.gained) parts.push(plural(p.gained, 'medalla nueva', 'medallas nuevas'));
+    return { name, text: parts.join(' · '), levels };
+  }).sort((a, b) => b.levels - a.levels);
+}
+
+// Muestra el resumen y avisa cuando se cierra.
+function showSummary(done) {
+  const lines = summaryLines();
+  if (!lines.length) {
+    done();
+    return;
+  }
+  const minutes = Math.max(1, Math.round((Date.now() - tally.since) / 60000));
+  const time = minutes < 60 ? plural(minutes, 'minuto', 'minutos') : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  $('summary-time').textContent = `Jugaron ${time}.`;
+  $('summary-list').replaceChildren(...lines.map(({ name, text }) => {
+    const item = document.createElement('li');
+    const who = Object.assign(document.createElement('b'), { textContent: name });
+    if (names.includes(name)) who.style.color = colorOf(names.indexOf(name));
+    item.append(who, Object.assign(document.createElement('span'), { textContent: text }));
+    return item;
+  }));
+  const plain = [`Quetzal Link: jugamos ${time}`, ...lines.map((l) => `${l.name}: ${l.text}`)].join('\n');
+  $('summary-copy').onclick = () => copyText($('summary-copy'), plain, 'Copiado', 'Copia el resumen');
+  $('summary-close').onclick = () => $('summary').close();
+  $('summary').onclose = () => {
+    sessionStorage.removeItem(`summary:${tally.code}`);
+    done();
+  };
+  $('summary').showModal();
+}
+
 function drawTeams() {
   drawCaptions();
+  drawTrainer();
   const list = teams[watching]?.team || [];
   $('team').replaceChildren(...list.map((mon) => {
     const item = document.createElement('li');
@@ -253,6 +348,7 @@ function showTeams(next) {
     if (seat !== mySeat && entry?.battle && !teams[seat]?.battle) alertBattle(seat);
   });
   teams = next;
+  countSession(next);
   drawTeams();
 }
 
@@ -437,6 +533,7 @@ const ui = {
     show('game');
     loadEmotes().catch(() => {}); // para ver como imagen los que manden los demás
     teams = [];
+    startTally(room.code);
     buildScreens(list.length);
     watch(seat);
     drawCable(groups);
@@ -468,6 +565,15 @@ const ui = {
     $('chat-log').append(item);
     $('chat-log').scrollTop = $('chat-log').scrollHeight;
     if ($('panel').hidden && !isReaction(text)) $('toggle-panel').textContent = 'Cable y chat •';
+  },
+  session(photo) {
+    writing = writing.then(() => store.putFile('session', photo)).catch(() => {});
+  },
+  askJoin(name, accept, decline) {
+    $('ask-text').textContent = `${name} quiere unirse a la partida. Todos se detienen unos segundos.`;
+    $('ask').hidden = false;
+    $('ask-yes').onclick = () => { $('ask').hidden = true; accept(); };
+    $('ask-no').onclick = () => { $('ask').hidden = true; decline(); };
   },
   ask(from) {
     $('ask-text').textContent = `${names[from]} quiere conectar el cable solo contigo (intercambio o combate).`;
@@ -515,10 +621,14 @@ async function enter(create, previous) {
   status('Conectando…');
   try {
     const save = (await store.getFile('save'))?.bytes || null;
-    const options = { ui, name, save, mode, code, reopen: previous?.code, rom: rom?.bytes, romHash: rom?.hash || null, romName: rom?.name, shareRom: $('share-rom').checked };
+    // Crear otra sala o unirse a una descarta la foto de la partida anterior.
+    if (!previous?.session) await dropSession();
+    const options = { ui, name, save, mode, session: previous?.session, code, reopen: previous?.code, rom: rom?.bytes, romHash: rom?.hash || null, romName: rom?.name, shareRom: $('share-rom').checked };
     room = create ? new HostRoom(options) : new GuestRoom(options);
     status('');
     await room.open();
+    // El código queda en la dirección: al recargar se vuelve a entrar solo.
+    if (!create) history.replaceState(null, '', `?sala=${room.code}`);
   } catch (err) {
     room?.close();
     room = null;
@@ -536,11 +646,21 @@ function lastRoom() {
     return null;
   }
 }
-if (lastRoom()) {
-  $('reopen').textContent = `Reabrir la sala ${lastRoom().code}`;
+const dropSession = () => store.putFile('session', null).catch(() => {});
+
+// Si la última sala quedó a medias, se puede continuar donde estaba.
+async function offerReopen() {
+  const last = lastRoom();
+  if (!last) return;
+  const photo = await store.getFile('session').catch(() => null);
+  const usable = photo?.code === last.code && photo.romHash === rom?.hash && Date.now() - photo.at < 86400000;
+  $('reopen').textContent = usable ? `Continuar la partida ${last.code}` : `Reabrir la sala ${last.code}`;
   $('reopen').hidden = false;
+  $('reopen').onclick = () => {
+    if (usable) $('name').value = photo.names[0];
+    enter(true, usable ? { ...last, session: photo } : last);
+  };
 }
-$('reopen').onclick = () => enter(true, lastRoom());
 
 async function shareRoom() {
   const url = new URL(location.href);
@@ -554,7 +674,6 @@ async function shareRoom() {
   }
   window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url.href}`)}`, '_blank', 'noopener');
 }
-$('share').onclick = shareRoom;
 $('share-game').onclick = () => { openDrawer(false); shareRoom(); };
 
 async function refreshFriends() {
@@ -583,15 +702,23 @@ $('start').onclick = async () => {
   }
   $('start').disabled = false;
 };
-$('copy').onclick = async () => {
+// El botón confirma un momento y vuelve a su texto.
+async function copyText(button, text, done, ask) {
+  const label = button.dataset.label ||= button.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = done;
+    clearTimeout(button.timer);
+    button.timer = setTimeout(() => { button.textContent = label; }, 2000);
+  } catch (_) {
+    prompt(ask, text); // http sin portapapeles
+  }
+}
+$('copy-code').onclick = () => copyText($('copy-code'), room.code, 'Código copiado', 'Copia este código');
+$('copy').onclick = () => {
   const url = new URL(location.href);
   url.search = `?sala=${room.code}`;
-  try {
-    await navigator.clipboard.writeText(url.href);
-    $('copy').textContent = 'Enlace copiado';
-  } catch (_) {
-    prompt('Copia este enlace', url.href); // http sin portapapeles
-  }
+  copyText($('copy'), url.href, 'Enlace copiado', 'Copia este enlace');
 };
 $('toggle-panel').onclick = () => {
   openDrawer(false); // en móvil, que el menú no tape el panel
@@ -648,7 +775,8 @@ $('leave').onclick = async () => {
   await writing;
   room?.close();
   room = null;
-  location.reload();
+  history.replaceState(null, '', location.pathname); // que no vuelva a entrar solo
+  showSummary(() => location.reload());
 };
 $('chat-form').onsubmit = (e) => {
   e.preventDefault();
@@ -679,6 +807,7 @@ $('quick-chat').onsubmit = (e) => {
   quickChat(false);
 };
 document.addEventListener('pointerdown', () => { if (room) audio.unlock(); });
+document.addEventListener('keydown', () => { if (room) audio.unlock(); });
 window.addEventListener('beforeunload', (e) => {
   if (!room?.started) return;
   room.flush();
@@ -759,7 +888,29 @@ $('save-pc').hidden = location.hostname.endsWith('.github.io');
 $('name').value = localStorage.getItem('name') || '';
 $('code').value = new URLSearchParams(location.search).get('sala') || '';
 navigator.storage?.persist?.(); // que el navegador no borre las partidas
-store.getFile('rom').then((saved) => { rom = saved || null; return refreshFiles(); })
+// Con el enlace de invitación se entra directo; si falta el nombre, basta Enter.
+function followLink() {
+  const code = $('code').value.toUpperCase();
+  if (!/^[A-Z0-9]{6}$/.test(code) || code === lastRoom()?.code) return;
+  if ($('name').value.trim()) {
+    enter(false);
+    return;
+  }
+  status('Escribe tu nombre y pulsa Enter para entrar');
+  $('name').focus();
+}
+for (const id of ['name', 'code']) {
+  $(id).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && $('code').value.trim().length === 6) enter(false);
+  });
+}
+
+store.getFile('rom').then(async (saved) => {
+  rom = saved || null;
+  await refreshFiles();
+  await offerReopen();
+  followLink();
+})
   .catch(() => status('Este navegador no permite guardar archivos (¿modo privado?)'));
 
 // El menú ≡ de la portada se cierra al pulsar fuera de él o con Escape.

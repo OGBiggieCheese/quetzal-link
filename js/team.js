@@ -7,6 +7,30 @@ const PARTY = 0x235cc;
 const MON_SIZE = 104;         // 100 en Esmeralda; Quetzal usa 104 y sin cifrar
 const IN_BATTLE = 0x2640 + 0x439; // gMain.inBattle, en la RAM interna
 const NAME_SIZE = 13;
+// El juego mueve sus bloques de datos: se siguen los punteros de la RAM interna.
+const BLOCK1_PTR = 0x559c;
+const BLOCK2_PTR = 0x55a0;
+const BADGES = 0x314c;        // en el bloque 1: un bit por medalla de Kanto
+const MONEY = 0x918;          // en el bloque 1, cifrado con una clave del bloque 2
+const MONEY_KEY = 0x2c;
+const PLAY_HOURS = 0x10;      // en el bloque 2
+const PLAY_MINUTES = 0x14;
+
+// Medallas, dinero y tiempo jugado, comprobados contra la pantalla del juego.
+function readTrainer(wram, iwram) {
+  const inner = new DataView(iwram.buffer, iwram.byteOffset, iwram.byteLength);
+  const block1 = inner.getUint32(BLOCK1_PTR, true) - 0x02000000;
+  const block2 = inner.getUint32(BLOCK2_PTR, true) - 0x02000000;
+  if (block1 < 0 || block1 + BADGES >= wram.length || block2 < 0 || block2 + 0x100 >= wram.length) return null;
+  const memory = new DataView(wram.buffer, wram.byteOffset, wram.byteLength);
+  const hours = memory.getUint16(block2 + PLAY_HOURS, true);
+  const minutes = wram[block2 + PLAY_MINUTES];
+  const money = (memory.getUint32(block1 + MONEY, true) ^ memory.getUint32(block2 + MONEY_KEY, true)) >>> 0;
+  if (hours > 9999 || minutes > 59 || money > 999999999) return null;
+  let badges = 0;
+  for (let bits = wram[block1 + BADGES]; bits; bits >>= 1) badges += bits & 1;
+  return { badges, money, hours, minutes };
+}
 
 const letters = (text) => Uint8Array.from(text, (c) =>
   c >= 'a' ? 0xd5 + c.charCodeAt(0) - 97 : 0xbb + c.charCodeAt(0) - 65);
@@ -63,8 +87,9 @@ export function createTeamReader(rom) {
       if (!id || id > 2000 || level < 1 || level > 100 || !max || max > 999 || hp > max) return null;
       const kind = species(id);
       const nick = decode(wram.subarray(PARTY + base + 8, PARTY + base + 18));
-      team.push({ name: nick || kind, species: kind, level, hp, max });
+      // El primer número de cada Pokémon lo identifica aunque cambie de puesto.
+      team.push({ id: view.getUint32(base, true), name: nick || kind, species: kind, level, hp, max });
     }
-    return { team, battle: (iwram[IN_BATTLE] & 2) !== 0 };
+    return { team, battle: (iwram[IN_BATTLE] & 2) !== 0, trainer: readTrainer(wram, iwram) };
   };
 }
