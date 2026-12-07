@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Quetzal Link</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="home">
+  <h1>Quetzal Link</h1>
+  <label>Tu nombre <input id="name" maxlength="16" autocomplete="nickname"></label>
+
+  <section>
+    <h2>Tus archivos</h2>
+    <label>ROM (.gba) <input type="file" id="rom-file" accept=".gba"></label>
+    <p id="rom-info" class="hint"></p>
+    <label>Importar partida (.sav) <input type="file" id="save-file" accept=".sav,.srm"></label>
+    <p id="save-info" class="hint"></p>
+    <div class="row">
+      <button id="save-export" type="button">Descargar mi partida</button>
+      <button id="save-pc" type="button">Traer copia del PC</button>
+      <select id="save-history"></select>
+      <button id="save-restore" type="button">Recuperar</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Crear sala</h2>
+    <label class="radio"><input type="radio" name="mode" value="inputs" checked>
+      <span><b>Modo A · todos emulan.</b> Todos necesitan la misma ROM. Gasta pocos datos.</span></label>
+    <label class="radio"><input type="radio" name="mode" value="video">
+      <span><b>Modo B · emulas tú.</b> Los demás solo reciben vídeo. Para móviles flojos.</span></label>
+    <button id="create" type="button">Crear sala</button>
+  </section>
+
+  <section>
+    <h2>Unirse</h2>
+    <div class="row">
+      <input id="code" maxlength="6" placeholder="Código" autocapitalize="characters" autocomplete="off">
+      <button id="join" type="button">Entrar</button>
+    </div>
+    <p class="hint">En el modo B no necesitas la ROM, solo tu partida.</p>
+  </section>
+  <p><a href="bench.html">Probar el rendimiento de este dispositivo</a></p>
+</main>
+
+<main id="lobby" hidden>
+  <h1>Sala <span id="lobby-code"></span></h1>
+  <button id="copy" type="button">Copiar enlace de invitación</button>
+  <p id="lobby-mode" class="hint"></p>
+  <ol id="lobby-players"></ol>
+  <button id="start" type="button">Empezar</button>
+  <p class="hint">Entrad todos antes de empezar.</p>
+</main>
+
+<main id="game" hidden>
+  <header>
+    <span id="stats"></span>
+    <span class="grow"></span>
+    <button id="toggle-panel" type="button">Cable y chat</button>
+    <button id="mute" type="button">Sonido: sí</button>
+    <button id="fullscreen" type="button">Pantalla completa</button>
+    <select id="speed" title="Velocidad de la sala">
+      <option value="1">x1</option>
+      <option value="2">x2</option>
+      <option value="4">x4</option>
+    </select>
+    <button id="leave" type="button">Salir</button>
+  </header>
+
+  <div id="ask" hidden>
+    <span id="ask-text"></span>
+    <button id="ask-yes" type="button">Aceptar</button>
+    <button id="ask-no" type="button">Ahora no</button>
+  </div>
+
+  <div id="stage">
+    <figure id="main-screen">
+      <canvas id="main-canvas" width="240" height="160"></canvas>
+      <figcaption id="main-label"></figcaption>
+    </figure>
+    <div id="thumbs"></div>
+  </div>
+
+  <aside id="panel" hidden>
+    <h2>Cable</h2>
+    <p class="hint">Antes de cambiarlo, salid del multijugador dentro del juego.</p>
+    <p id="cable-state"></p>
+    <div id="cable-buttons" class="row"></div>
+    <h2>Chat</h2>
+    <ul id="chat-log"></ul>
+    <form id="chat-form" class="row">
+      <input id="chat-input" maxlength="200" autocomplete="off">
+      <button>Enviar</button>
+    </form>
+  </aside>
+
+  <div id="touch">
+    <div class="shoulders"><button data-key="l">L</button><button data-key="r">R</button></div>
+    <div class="dpad">
+      <button data-key="up left"></button><button data-key="up">▲</button><button data-key="up right"></button>
+      <button data-key="left">◀</button><span></span><button data-key="right">▶</button>
+      <button data-key="down left"></button><button data-key="down">▼</button><button data-key="down right"></button>
+    </div>
+    <div class="actions"><button data-key="b">B</button><button data-key="a">A</button></div>
+    <div class="system"><button data-key="select">SELECT</button><button data-key="start">START</button></div>
+  </div>
+  <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando.</p>
+</main>
+
+<p id="status" role="status" hidden></p>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="mgba-splitscreen-web.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

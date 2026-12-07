@@ -1,0 +1,792 @@
+// Salas. El que crea la sala es el centro: los demás solo hablan con él.
+//
+// Modo "inputs" (A): todos emulan todo. El anfitrión decide las teclas de cada
+// fotograma y las reparte; los demás las ejecutan igual.
+// Modo "video" (B): solo emula el anfitrión y envía imagen y sonido.
+//
+// Lo urgente (teclas, fotogramas, imagen, sonido) va por el canal rápido de
+// net.js; lo que no puede perderse (partidas, chat, cable) por el de PeerJS.
+import { Engine, FPS, loadEngine } from './engine.js';
+import { startTicker, FrameEncoder } from './media.js';
+import { readKeys } from './input.js';
+import { sameBytes, isBlank } from './store.js';
+import * as net from './net.js';
+
+const PREFIX = 'quetzal-link-2-';
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const MAX_SEATS = 4;
+const MAX_SAVE = 200000;
+const FRAME_MS = 1000 / FPS;
+const HASH_EVERY = 180;
+const SAVE_EVERY_MS = 1500;
+const HISTORY = 18000;       // fotogramas que se pueden reenviar (5 minutos)
+const PER_PACKET = 100;
+const LOAD_TIMEOUT_MS = 60000;
+const SILENCE_MS = 8000;     // modo B: sin noticias, se libera la plaza
+const THUMB_EVERY = 8;
+
+const randomCode = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => ALPHABET[b % ALPHABET.length]).join('');
+
+const toBytes = (data) => (data ? new Uint8Array(data.buffer ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data) : null);
+
+const cleanName = (name) => String(name || '').trim().slice(0, 16) || 'Jugador';
+
+function openPeer(id) {
+  return new Promise((resolve, reject) => {
+    if (!window.Peer) {
+      reject(new Error('No se pudo cargar la librería de conexión. Revisa tu internet.'));
+      return;
+    }
+    const peer = id ? new window.Peer(id) : new window.Peer();
+    const timer = setTimeout(() => reject(new Error('El servidor de salas no responde')), 12000);
+    peer.on('open', () => { clearTimeout(timer); resolve(peer); });
+    peer.on('error', (err) => { clearTimeout(timer); reject(err); });
+  });
+}
+
+const send = (conn, message) => {
+  if (conn?.open) conn.send(message);
+};
+
+// Base común: estado visible de la sala y guardado de la partida propia.
+class Room {
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save }
+  constructor({ ui, name, save }) {
+    this.ui = ui;
+    this.name = cleanName(name);
+    this.mySave = save;
+    this.lastSave = save;
+    this.mode = 'inputs';
+    this.seat = 0;
+    this.names = [this.name];
+    this.groups = [0];
+    this.started = false;
+    this.engine = null;
+    this.stopTicker = null;
+    this.frames = 0;
+    this.statsAt = 0;
+    this.statsFrames = 0;
+    this.savedAt = 0;
+    this.closed = false;
+  }
+
+  countFrame(now, extra) {
+    if (now - this.statsAt < 1000) return;
+    const fps = Math.round(((this.frames - this.statsFrames) * 1000) / (now - this.statsAt));
+    this.statsAt = now;
+    this.statsFrames = this.frames;
+    this.ui.stats({ fps, ...extra });
+  }
+
+  // Solo se guarda si el juego escribió algo distinto de lo que se cargó, y
+  // cuando dos lecturas seguidas coinciden: así no se copia a medio escribir.
+  keepSave(bytes, now = false) {
+    if (!bytes || isBlank(bytes) || sameBytes(bytes, this.lastSave)) return false;
+    if (!now && !sameBytes(bytes, this.pendingSave)) {
+      this.pendingSave = bytes;
+      return false;
+    }
+    this.lastSave = bytes;
+    this.mySave = bytes;
+    this.ui.save(bytes);
+    return true;
+  }
+
+  // Un fotograma idéntico en todos los equipos que emulan.
+  step({ keys, speed, cable }) {
+    if (cable) this.engine.setCable(cable);
+    this.engine.runFrame(keys);
+    // Al acelerar, el reloj del cartucho sigue avanzando a tiempo real.
+    if (speed > 1) this.engine.holdClock(Math.round(FRAME_MS * (1 - 1 / speed)));
+    this.frames++;
+  }
+
+  // Copia inmediata, para antes de salir.
+  flush() {}
+
+  close() {
+    this.closed = true;
+    this.stopTicker?.();
+    this.stopTicker = null;
+    this.peer?.destroy();
+  }
+}
+
+export class HostRoom extends Room {
+  constructor(options) {
+    super(options);
+    this.mode = options.mode;
+    this.rom = options.rom;
+    this.romHash = options.romHash;
+    this.guests = [];
+    this.keys = [0, 0, 0, 0];
+    this.queues = [[], [], [], []];
+    this.cableChange = null;
+    this.speedIndex = 0;
+    this.accumulator = 0;
+    this.last = 0;
+    this.history = new Array(HISTORY);
+    this.encoders = [];
+    this.audioChunks = [[], [], [], []];
+    this.sequence = 0;
+    this.thumbFrame = 0;
+    this.pendingAsk = null;
+  }
+
+  async open() {
+    this.code = randomCode();
+    this.peer = await openPeer(PREFIX + this.code);
+    this.peer.on('connection', (conn) => {
+      let link = null;
+      conn.on('open', () => {
+        link = net.openLink(conn, (bytes) => this.onPacket(conn, bytes));
+        const guest = this.find(conn);
+        if (guest) guest.link = link;
+      });
+      conn.on('data', (message) => this.onMessage(conn, message, link));
+      conn.on('close', () => this.onLeave(conn));
+      conn.on('error', () => this.onLeave(conn));
+    });
+    this.peer.on('disconnected', () => { if (!this.closed) this.peer.reconnect(); });
+    this.publishLobby();
+  }
+
+  find(conn) {
+    return this.guests.find((g) => g.conn === conn);
+  }
+
+  broadcast(message) {
+    for (const g of this.guests) if (!g.gone) send(g.conn, message);
+  }
+
+  publishLobby() {
+    this.names = [this.name, ...this.guests.map((g) => g.name)];
+    const message = { t: 'lobby', mode: this.mode, names: this.names };
+    this.broadcast(message);
+    this.ui.lobby({ ...message, code: this.code, host: true });
+  }
+
+  reject(conn, reason) {
+    send(conn, { t: 'error', message: reason });
+    setTimeout(() => conn.close(), 500);
+  }
+
+  onPacket(conn, bytes) {
+    const guest = this.find(conn);
+    if (!guest || guest.gone || bytes[0] !== net.KEYS) return;
+    const data = net.unpackKeys(bytes);
+    if (!data) return;
+    guest.seenAt = performance.now();
+    guest.ack = Math.max(guest.ack, data.ack);
+    const fresh = Math.min(data.newestId - guest.keyId, data.changes.length);
+    if (fresh <= 0) return;
+    guest.keyId = data.newestId;
+    const queue = this.queues[guest.seat];
+    queue.push(...data.changes.slice(-fresh));
+    if (queue.length > 4) queue.splice(0, queue.length - 4);
+  }
+
+  onMessage(conn, message, link) {
+    if (!message || typeof message !== 'object') return;
+    if (message.t === 'join') {
+      this.onJoin(conn, message, link);
+      return;
+    }
+    if (message.t === 'bin') {
+      this.onPacket(conn, toBytes(message.d));
+      return;
+    }
+    const guest = this.find(conn);
+    if (!guest) return;
+    guest.seenAt = performance.now();
+    switch (message.t) {
+      case 'ready':
+        guest.ready = true;
+        this.runWhenReady();
+        break;
+      case 'failed':
+        this.say('Sala', `${guest.name} no pudo cargar el juego`);
+        this.onLeave(conn);
+        break;
+      case 'view':
+        guest.view = message.seat | 0;
+        break;
+      case 'ping':
+        send(conn, { t: 'pong', at: message.at });
+        break;
+      case 'chat':
+        this.say(guest.name, message.text);
+        break;
+      case 'link':
+        this.onLinkRequest(guest.seat, message);
+        break;
+      default:
+        break;
+    }
+  }
+
+  onJoin(conn, message, link) {
+    const name = cleanName(message.name);
+    const save = toBytes(message.save);
+    if (save && save.length > MAX_SAVE) {
+      this.reject(conn, 'La partida enviada es demasiado grande');
+      return;
+    }
+    if (this.mode === 'inputs' && message.romHash !== this.romHash) {
+      this.reject(conn, 'Necesitas exactamente la misma ROM que el anfitrión');
+      return;
+    }
+    if (this.started) {
+      // En el modo vídeo se puede volver a entrar: la consola sigue encendida.
+      const old = this.mode === 'video' && this.guests.find((g) => g.gone && g.name === name);
+      if (!old) {
+        send(conn, { t: 'error', message: 'La partida ya empezó', retry: this.mode === 'video' });
+        setTimeout(() => conn.close(), 500);
+        return;
+      }
+      Object.assign(old, { conn, link, gone: false, saveSent: null, keyId: 0, seenAt: performance.now() });
+      send(conn, this.startMessage(old));
+      this.say('Sala', `${name} volvió`);
+      return;
+    }
+    if (this.guests.length >= MAX_SEATS - 1) {
+      this.reject(conn, 'La sala está llena');
+      return;
+    }
+    if (this.guests.some((g) => g.name === name) || name === this.name) {
+      this.reject(conn, 'Ya hay alguien con ese nombre');
+      return;
+    }
+    const seat = this.guests.length + 1;
+    this.guests.push({ conn, link, name, save, seat, view: seat, ready: false, gone: false, ack: 0, keyId: 0, seenAt: 0 });
+    this.publishLobby();
+  }
+
+  onLeave(conn) {
+    const guest = this.find(conn);
+    if (!guest || guest.gone) return;
+    if (!this.started) {
+      this.guests = this.guests.filter((g) => g !== guest);
+      this.guests.forEach((g, i) => { g.seat = i + 1; g.view = i + 1; });
+      this.publishLobby();
+      return;
+    }
+    guest.gone = true;
+    this.queues[guest.seat] = [];
+    this.keys[guest.seat] = 0;
+    this.say('Sala', `${guest.name} se desconectó`);
+    this.runWhenReady();
+  }
+
+  startMessage(guest) {
+    return {
+      t: 'start',
+      mode: this.mode,
+      seat: guest.seat,
+      names: this.names,
+      groups: this.groups,
+      rtc: this.rtc,
+      saves: this.mode === 'inputs' ? this.saves : null,
+    };
+  }
+
+  async start() {
+    if (this.started) return;
+    const M = await loadEngine();
+    this.engine = new Engine(M);
+    const count = 1 + this.guests.length;
+    this.saves = [this.mySave, ...this.guests.map((g) => g.save)];
+    const now = Date.now();
+    this.rtc = now - new Date(now).getTimezoneOffset() * 60000;
+    this.engine.start(count, this.rom, this.saves, this.rtc);
+    this.groups = new Array(count).fill(0);
+    this.encoders = Array.from({ length: count }, () => new FrameEncoder());
+    this.guests.forEach((g) => { g.ready = this.mode === 'video'; g.seenAt = performance.now(); });
+    this.started = true;
+    for (const g of this.guests) send(g.conn, this.startMessage(g));
+    this.ui.start({ seat: 0, names: this.names, mode: this.mode, groups: this.groups, host: true });
+    this.ui.status('Esperando a que carguen los demás…');
+    this.loadTimer = setTimeout(() => {
+      for (const g of this.guests) if (!g.ready) this.onLeave(g.conn);
+    }, LOAD_TIMEOUT_MS);
+    this.runWhenReady();
+  }
+
+  runWhenReady() {
+    if (this.running || !this.started || !this.guests.every((g) => g.ready || g.gone)) return;
+    this.running = true;
+    clearTimeout(this.loadTimer);
+    this.last = this.statsAt = performance.now();
+    this.guests.forEach((g) => { g.seenAt = this.last; });
+    this.ui.status('');
+    this.stopTicker = startTicker(() => this.tick());
+  }
+
+  tick() {
+    const now = performance.now();
+    const stepMs = FRAME_MS / net.SPEEDS[this.speedIndex];
+    this.accumulator = Math.min(this.accumulator + now - this.last, stepMs * 6);
+    this.last = now;
+    let ran = 0;
+    while (this.accumulator >= stepMs && ran < 6) {
+      this.accumulator -= stepMs;
+      this.frame();
+      ran++;
+    }
+    if (ran) {
+      this.ui.frame(this.engine);
+      if (this.mode === 'inputs') this.sendFrames();
+      else this.sendVideo();
+    }
+    if (now - this.savedAt > SAVE_EVERY_MS) {
+      this.savedAt = now;
+      this.collectSaves();
+      if (this.mode === 'video') {
+        for (const g of this.guests) if (!g.gone && now - g.seenAt > SILENCE_MS) {
+          this.onLeave(g.conn);
+          g.conn.close();
+        }
+      }
+    }
+    this.countFrame(now, { ping: null });
+  }
+
+  frame() {
+    // Se consume un cambio por fotograma para no perder pulsaciones cortas.
+    this.keys[0] = readKeys();
+    for (let i = 1; i < this.engine.count; i++) if (this.queues[i].length) this.keys[i] = this.queues[i].shift();
+    const record = net.makeRecord(this.keys, this.speedIndex, this.cableChange);
+    this.cableChange = null;
+    this.step(net.readRecord(record, this.engine.count));
+    this.history[this.frames % HISTORY] = record;
+    const rate = this.engine.audioRate();
+    this.ui.audio(this.engine.audio(0), rate, 2);
+    if (this.mode === 'video') this.sendAudio(rate);
+    else if (this.frames % HASH_EVERY === 0) this.broadcast({ t: 'hash', n: this.frames, h: this.engine.hash() });
+  }
+
+  // Cada paquete repite lo que el invitado aún no ha confirmado.
+  sendFrames() {
+    for (const g of this.guests) {
+      if (g.gone || !g.ready) continue;
+      const first = g.ack + 1;
+      if (this.frames - g.ack >= HISTORY) {
+        send(g.conn, { t: 'error', message: 'Te quedaste demasiado atrás. Guardad y cread una sala nueva.' });
+        g.gone = true;
+        continue;
+      }
+      const records = [];
+      for (let n = first; n <= this.frames && records.length < PER_PACKET; n++) records.push(this.history[n % HISTORY]);
+      if (records.length) net.sendPacket(g.link, net.packFrames(first, records));
+    }
+  }
+
+  sendAudio(rate) {
+    for (const g of this.guests) {
+      if (g.gone) continue;
+      const chunks = this.audioChunks[g.seat];
+      chunks.push(this.engine.audio(g.seat));
+      if (chunks.length < 2) continue;
+      const pcm = new Int16Array(chunks.reduce((total, c) => total + c.length, 0));
+      chunks.reduce((offset, c) => { pcm.set(c, offset); return offset + c.length; }, 0);
+      chunks.length = 0;
+      net.sendPacket(g.link, net.packAudio(++this.sequence, rate, pcm));
+    }
+  }
+
+  // La pantalla que cada invitado mira va tan rápido como dé la codificación
+  // (hasta 60 fps); las miniaturas, a unos 7.
+  sendVideo() {
+    const thumbs = this.frames - this.thumbFrame >= THUMB_EVERY;
+    if (thumbs) this.thumbFrame = this.frames;
+    for (let seat = 0; seat < this.engine.count; seat++) {
+      const targets = this.guests.filter((g) => !g.gone && (thumbs || g.view === seat));
+      if (!targets.length) continue;
+      const seq = ++this.sequence;
+      this.encoders[seat].encode(this.engine.video(seat), (image) => {
+        const bytes = net.packVideo(seat, seq, image);
+        for (const g of targets) net.sendPacket(g.link, bytes);
+      });
+    }
+  }
+
+  flush() {
+    if (this.engine) this.collectSaves(true);
+  }
+
+  collectSaves(now = false) {
+    this.keepSave(this.engine.exportSave(0), now);
+    if (this.mode !== 'video') return;
+    for (const g of this.guests) {
+      if (g.gone) continue;
+      const save = this.engine.exportSave(g.seat);
+      if (!save || isBlank(save) || sameBytes(save, g.saveSent || g.save)) continue;
+      if (!now && !sameBytes(save, g.pendingSave)) {
+        g.pendingSave = save;
+        continue;
+      }
+      g.saveSent = save;
+      send(g.conn, { t: 'save', data: save.slice().buffer });
+    }
+  }
+
+  watch() {}
+
+  setSpeed(speed) {
+    this.speedIndex = Math.max(0, net.SPEEDS.indexOf(speed));
+  }
+
+  say(from, text) {
+    const message = { t: 'chat', from, text: String(text || '').slice(0, 200) };
+    this.broadcast(message);
+    this.ui.chat(message);
+  }
+
+  chat(text) {
+    this.say(this.name, text);
+  }
+
+  // Cable: "solo con X" necesita que X acepte; "todos" se aplica al momento.
+  link(request) {
+    this.onLinkRequest(0, request);
+  }
+
+  onLinkRequest(from, request) {
+    if (!this.started) return;
+    const count = this.engine.count;
+    const to = request.with | 0;
+    if (request.req === 'all') {
+      this.applyCable(new Array(count).fill(0), `${this.names[from]} conectó a todos`);
+      return;
+    }
+    if (to === from || to < 0 || to >= count) return;
+    const answersAsk = this.pendingAsk?.from === to && this.pendingAsk?.to === from;
+    if (request.req === 'pair') {
+      this.pendingAsk = { from, to };
+      if (to === 0) this.ui.ask(from);
+      else send(this.guests[to - 1]?.conn, { t: 'ask', from });
+    } else if (request.req === 'decline' && answersAsk) {
+      this.pendingAsk = null;
+      this.say('Sala', `${this.names[from]} no puede conectar el cable con ${this.names[to]} ahora`);
+    } else if (request.req === 'accept' && answersAsk) {
+      this.pendingAsk = null;
+      const groups = Array.from({ length: count }, (_, i) => (i === from || i === to ? 0 : 1));
+      this.applyCable(groups, `Cable solo entre ${this.names[to]} y ${this.names[from]}`);
+    }
+  }
+
+  // El cambio viaja dentro del siguiente fotograma: todos lo aplican a la vez.
+  applyCable(groups, notice) {
+    this.groups = groups;
+    this.cableChange = groups;
+    this.broadcast({ t: 'cable', groups });
+    this.ui.cable(groups);
+    this.say('Sala', notice);
+  }
+
+  close() {
+    clearTimeout(this.loadTimer);
+    super.close();
+  }
+}
+
+export class GuestRoom extends Room {
+  constructor(options) {
+    super(options);
+    this.code = String(options.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    this.rom = options.rom;
+    this.romHash = options.romHash;
+    this.ping = null;
+    this.resetStream();
+  }
+
+  resetStream() {
+    this.queue = [];           // fotogramas recibidos sin ejecutar
+    this.received = 0;
+    this.keyId = 0;
+    this.changes = [];
+    this.lastKeys = 0;
+    this.keysSentAt = 0;
+    this.accumulator = 0;
+    this.last = 0;
+    this.speed = 1;
+    this.slowSince = 0;
+    this.myHashes = new Map();
+    this.hostHashes = new Map();
+    this.broken = false;
+    this.latest = [];
+    this.decoding = [];
+    this.videoSeq = [];
+    this.audioSeq = 0;
+  }
+
+  async open() {
+    this.peer = await openPeer();
+    await this.connect();
+    this.pinger = setInterval(() => send(this.conn, { t: 'ping', at: performance.now() }), 2000);
+  }
+
+  async connect() {
+    await new Promise((resolve, reject) => {
+      const fail = (err) => {
+        clearTimeout(timer);
+        this.peer.off('error', fail);
+        reject(err?.type === 'peer-unavailable' ? new Error('No existe ninguna sala con ese código') : err);
+      };
+      const timer = setTimeout(() => fail(new Error('No se encontró la sala')), 15000);
+      this.peer.on('error', fail);
+      const conn = this.peer.connect(PREFIX + this.code, { reliable: true });
+      this.conn = conn;
+      conn.on('open', () => {
+        clearTimeout(timer);
+        this.peer.off('error', fail);
+        this.channel = net.openLink(conn, (bytes) => this.onPacket(bytes));
+        resolve();
+      });
+      conn.on('data', (message) => { if (conn === this.conn) this.onMessage(message); });
+      conn.on('close', () => { if (conn === this.conn) this.onClose(); });
+    });
+    send(this.conn, {
+      t: 'join',
+      name: this.name,
+      romHash: this.romHash,
+      save: this.mySave ? this.mySave.slice().buffer : null,
+    });
+  }
+
+  onClose() {
+    if (this.closed) return;
+    if (this.started && this.mode === 'video') this.reconnect();
+    else this.ui.status('Se perdió la conexión con el anfitrión');
+  }
+
+  async reconnect() {
+    if (this.reconnecting) return;
+    this.reconnecting = true;
+    this.resumed = false;
+    for (let attempt = 0; attempt < 20 && !this.closed && !this.resumed; attempt++) {
+      this.ui.status('Reconectando…');
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      if (this.resumed) break;
+      try {
+        if (this.peer.disconnected) this.peer.reconnect();
+        const old = this.conn;
+        this.conn = null;
+        old?.close();
+        await this.connect();
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      } catch (_) { /* se reintenta */ }
+    }
+    this.reconnecting = false;
+    if (!this.resumed && !this.closed) this.ui.status('No se pudo volver a la sala');
+  }
+
+  onMessage(message) {
+    if (!message || typeof message !== 'object') return;
+    switch (message.t) {
+      case 'bin':
+        this.onPacket(toBytes(message.d));
+        break;
+      case 'lobby':
+        this.mode = message.mode;
+        this.names = message.names;
+        this.ui.lobby({ ...message, code: this.code, host: false });
+        break;
+      case 'start':
+        this.resumed = true;
+        this.onStart(message).catch((err) => {
+          send(this.conn, { t: 'failed' });
+          this.ui.status(`No se pudo cargar: ${err.message}`);
+        });
+        break;
+      case 'hash':
+        this.hostHashes.set(message.n, message.h);
+        this.checkHash(message.n);
+        break;
+      case 'save':
+        // El anfitrión ya comprobó que la escritura había terminado.
+        this.keepSave(toBytes(message.data), true);
+        break;
+      case 'cable':
+        this.groups = message.groups;
+        this.ui.cable(this.groups);
+        break;
+      case 'chat':
+        this.ui.chat(message);
+        break;
+      case 'ask':
+        this.ui.ask(message.from);
+        break;
+      case 'pong':
+        this.ping = Math.round(performance.now() - message.at);
+        break;
+      case 'error':
+        if (message.retry && this.reconnecting) break;
+        this.closed = true;
+        this.ui.status(message.message);
+        break;
+      default:
+        break;
+    }
+  }
+
+  onPacket(bytes) {
+    if (bytes[0] === net.FRAMES) {
+      const data = net.unpackFrames(bytes);
+      if (!data) return;
+      data.records.forEach((record, i) => {
+        if (data.first + i !== this.received + 1) return;
+        this.received++;
+        this.queue.push(record);
+      });
+    } else if (bytes[0] === net.VIDEO) {
+      const data = net.unpackVideo(bytes);
+      if (!data || data.seq <= (this.videoSeq[data.seat] || 0)) return;
+      this.videoSeq[data.seat] = data.seq;
+      this.latest[data.seat] = data.image;
+      if (!this.decoding[data.seat]) this.decode(data.seat);
+    } else if (bytes[0] === net.AUDIO) {
+      const data = net.unpackAudio(bytes);
+      if (!data || data.seq <= this.audioSeq) return;
+      this.audioSeq = data.seq;
+      this.ui.audio(data.pcm, data.rate, 1);
+    }
+  }
+
+  async onStart(message) {
+    this.resetStream();
+    this.mode = message.mode;
+    this.seat = message.seat;
+    this.names = message.names;
+    this.groups = message.groups;
+    this.started = true;
+    this.ui.start({ seat: this.seat, names: this.names, mode: this.mode, groups: this.groups, host: false });
+    this.ui.status('');
+    if (this.mode === 'inputs') {
+      this.ui.status('Cargando…');
+      const M = await loadEngine();
+      this.engine = new Engine(M);
+      this.engine.start(this.names.length, this.rom, message.saves.map(toBytes), message.rtc);
+      send(this.conn, { t: 'ready' });
+      this.ui.status('');
+    }
+    this.last = this.statsAt = performance.now();
+    if (!this.stopTicker) this.stopTicker = startTicker(() => this.tick());
+  }
+
+  tick() {
+    const now = performance.now();
+    const keys = readKeys();
+    const changed = keys !== this.lastKeys;
+    if (changed) {
+      this.lastKeys = keys;
+      this.keyId++;
+      this.changes.push(keys);
+      if (this.changes.length > 8) this.changes.shift();
+    }
+    if (changed || now - this.keysSentAt >= 16) {
+      this.keysSentAt = now;
+      net.sendPacket(this.channel, net.packKeys(this.received, this.keyId, this.changes));
+    }
+    if (this.mode === 'inputs' && this.engine && !this.broken) {
+      this.runQueued(now);
+      if (now - this.savedAt > SAVE_EVERY_MS) {
+        this.savedAt = now;
+        this.keepSave(this.engine.exportSave(this.seat));
+      }
+    }
+    this.last = now;
+    this.countFrame(now, { ping: this.ping, behind: this.queue.length });
+  }
+
+  // Ritmo constante con un pequeño colchón contra los saltos de la red; si se
+  // acumulan fotogramas, se ejecutan varios seguidos para alcanzar al anfitrión.
+  runQueued(now) {
+    if (this.queue.length) this.speed = net.readRecord(this.queue[0], this.engine.count).speed;
+    const stepMs = FRAME_MS / this.speed;
+    this.accumulator = Math.min(this.accumulator + now - this.last, stepMs * 3);
+    const start = performance.now();
+    const cushion = 3 * this.speed;
+    let ran = 0;
+    while (this.queue.length && ran < 12 && performance.now() - start < 30) {
+      const paced = this.accumulator >= stepMs;
+      if (!paced && this.queue.length <= cushion) break;
+      if (paced) this.accumulator -= stepMs;
+      this.step(net.readRecord(this.queue.shift(), this.engine.count));
+      ran++;
+      this.ui.audio(this.engine.audio(this.seat), this.engine.audioRate(), 2);
+      if (this.frames % HASH_EVERY === 0) {
+        this.myHashes.set(this.frames, this.engine.hash());
+        this.checkHash(this.frames);
+      }
+      if (this.broken) return;
+    }
+    if (ran) this.ui.frame(this.engine);
+    this.watchSlowness(now);
+  }
+
+  watchSlowness(now) {
+    if (this.queue.length < 90) {
+      if (this.slowWarned) this.ui.status('');
+      this.slowSince = 0;
+      this.slowWarned = false;
+    } else if (!this.slowSince) {
+      this.slowSince = now;
+    } else if (now - this.slowSince > 5000 && !this.slowWarned) {
+      this.slowWarned = true;
+      this.ui.status('Este dispositivo no llega al ritmo. Conviene crear la sala en modo B.');
+    }
+  }
+
+  checkHash(n) {
+    if (!this.myHashes.has(n) || !this.hostHashes.has(n)) return;
+    if (this.myHashes.get(n) !== this.hostHashes.get(n)) {
+      this.broken = true;
+      this.ui.status('Tu juego se desincronizó. Guardad dentro del juego y cread una sala nueva.');
+    }
+    this.myHashes.delete(n);
+    this.hostHashes.delete(n);
+  }
+
+  async decode(seat) {
+    this.decoding[seat] = true;
+    while (this.latest[seat]) {
+      const data = this.latest[seat];
+      this.latest[seat] = null;
+      try {
+        const bitmap = await createImageBitmap(new Blob([data]));
+        this.ui.image(seat, bitmap);
+        bitmap.close();
+        if (seat === this.watching) this.frames++;
+      } catch (_) { /* fotograma dañado: llegará otro enseguida */ }
+    }
+    this.decoding[seat] = false;
+  }
+
+  flush() {
+    if (this.mode === 'inputs' && this.engine && !this.broken) {
+      this.keepSave(this.engine.exportSave(this.seat), true);
+    }
+  }
+
+  watch(seat) {
+    this.watching = seat;
+    send(this.conn, { t: 'view', seat });
+  }
+
+  chat(text) {
+    send(this.conn, { t: 'chat', text });
+  }
+
+  link(request) {
+    send(this.conn, { t: 'link', ...request });
+  }
+
+  setSpeed() {}
+
+  close() {
+    clearInterval(this.pinger);
+    super.close();
+  }
+}
