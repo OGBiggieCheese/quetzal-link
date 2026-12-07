@@ -18,7 +18,8 @@ const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MAX_SEATS = 4;
 const MAX_SAVE = 200000;
 const MAX_ROM = 32 * 1024 * 1024;
-const ROM_CHUNK = 64 * 1024;
+const ROM_CHUNK = 16 * 1024;  // pequeño: en redes lentas se nota que sigue llegando
+const ROM_SILENCE_MS = 30000;
 const FRAME_MS = 1000 / FPS;
 const HASH_EVERY = 180;
 const SAVE_EVERY_MS = 1500;
@@ -129,7 +130,7 @@ export class HostRoom extends Room {
     this.romHash = options.romHash;
     this.romName = options.romName;
     this.shareRom = Boolean(options.shareRom);
-    this.sending = new Set();   // invitados que aún están recibiendo el juego
+    this.sending = new Map();   // token -> { conn, seenAt } de quien aún recibe el juego
     this.reopen = options.reopen || null; // código de una sala anterior
     this.guests = [];
     this.keys = [0, 0, 0, 0];
@@ -220,6 +221,11 @@ export class HostRoom extends Room {
       this.onPacket(conn, toBytes(message.d));
       return;
     }
+    for (const e of this.sending.values()) {
+      if (e.conn !== conn) continue;
+      e.seenAt = performance.now();
+      if (message.t === 'ping') send(conn, { t: 'pong', at: message.at });
+    }
     const guest = this.find(conn);
     if (!guest) return;
     guest.seenAt = performance.now();
@@ -250,21 +256,33 @@ export class HostRoom extends Room {
   }
 
   // Solo antes de empezar y si el anfitrión lo permitió: va directo, sin servidores.
-  async sendRom(conn) {
-    if (this.sending.has(conn)) return;
-    this.sending.add(conn);
+  // Si el invitado se reconecta, sigue desde el byte `from`.
+  async sendRom(conn, token, from) {
+    const old = this.sending.get(token);
+    if (old?.conn === conn) return;
+    old?.conn.close();
+    const entry = { conn, seenAt: performance.now() };
+    this.sending.set(token, entry);
     this.ui.sending(this.sending.size);
+    // Quien deja de dar señales no puede dejar bloqueado el botón de empezar.
+    this.sweeper ||= setInterval(() => {
+      for (const e of this.sending.values()) {
+        if (performance.now() - e.seenAt <= ROM_SILENCE_MS) continue;
+        this.sent(e.conn);
+        e.conn.close();
+      }
+    }, 5000);
     const total = this.rom.length;
-    send(conn, { t: 'rom', name: this.romName, hash: this.romHash, size: total });
+    send(conn, { t: 'rom', name: this.romName, hash: this.romHash, size: total, from });
     const channel = conn.dataChannel;
-    channel.bufferedAmountLowThreshold = 256 * 1024;
-    for (let at = 0; at < total && conn.open && !this.closed; at += ROM_CHUNK) {
-      // Sin llenar la cola de envío. Se espera al aviso del canal y no a un
-      // temporizador: el navegador los frena si el anfitrión cambia de app.
-      if (channel.bufferedAmount > 1 << 20) {
+    channel.bufferedAmountLowThreshold = 64 * 1024;
+    for (let at = from; at < total && this.sending.get(token) === entry && conn.open && !this.closed; at += ROM_CHUNK) {
+      // Sin llenar la cola de envío. Manda el aviso del canal; el temporizador
+      // es solo un respaldo, porque el navegador los frena en segundo plano.
+      while (channel.bufferedAmount > 256 * 1024 && channel.readyState === 'open') {
         await new Promise((resolve) => {
           channel.addEventListener('bufferedamountlow', resolve, { once: true });
-          channel.addEventListener('close', resolve, { once: true });
+          setTimeout(resolve, 2000);
         });
       }
       send(conn, { t: 'rom-part', at, data: this.rom.slice(at, at + ROM_CHUNK).buffer });
@@ -272,7 +290,11 @@ export class HostRoom extends Room {
   }
 
   sent(conn) {
-    if (this.sending.delete(conn)) this.ui.sending(this.sending.size);
+    for (const [token, e] of this.sending) {
+      if (e.conn !== conn) continue;
+      this.sending.delete(token);
+      this.ui.sending(this.sending.size);
+    }
   }
 
   onJoin(conn, message, link) {
@@ -284,7 +306,9 @@ export class HostRoom extends Room {
     }
     if (this.mode === 'inputs' && message.romHash !== this.romHash) {
       if (this.shareRom && !this.started && this.guests.length < MAX_SEATS - 1) {
-        this.sendRom(conn);
+        const got = message.romGot?.hash === this.romHash ? message.romGot.got : 0;
+        const from = Number.isInteger(got) && got > 0 && got < this.rom.length ? got : 0;
+        this.sendRom(conn, String(message.token || conn.peer), from);
         return;
       }
       this.reject(conn, 'Necesitas exactamente la misma ROM que el anfitrión');
@@ -603,6 +627,7 @@ export class HostRoom extends Room {
 
   close() {
     clearTimeout(this.loadTimer);
+    clearInterval(this.sweeper);
     super.close();
   }
 }
@@ -647,7 +672,7 @@ export class GuestRoom extends Room {
     this.pinger = setInterval(() => {
       send(this.conn, { t: 'ping', at: performance.now() });
       // Una conexión puede morir sin avisar (cambio de wifi a datos).
-      if (performance.now() - this.heardAt > SILENCE_MS && !this.reconnecting && !this.closed && this.canResume()) {
+      if (performance.now() - this.heardAt > (this.incoming ? ROM_SILENCE_MS : SILENCE_MS) && !this.reconnecting && !this.closed && this.canResume()) {
         this.reconnect();
       }
     }, 2000);
@@ -694,6 +719,7 @@ export class GuestRoom extends Room {
       save: this.mySave ? this.mySave.slice().buffer : null,
       token: this.token,
       have: this.engine?.count ? this.received : null,
+      romGot: this.incoming ? { hash: this.incoming.hash, got: this.incoming.got } : null,
     });
   }
 
@@ -722,7 +748,7 @@ export class GuestRoom extends Room {
         this.conn = null;
         old?.close();
         await this.connect();
-        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await new Promise((resolve) => setTimeout(resolve, 6000));
       } catch (_) { /* se reintenta */ }
     }
     this.reconnecting = false;
@@ -731,7 +757,7 @@ export class GuestRoom extends Room {
   }
 
   // El anfitrión ofrece su juego porque aquí falta o es otro.
-  onRom({ name, hash, size }) {
+  onRom({ name, hash, size, from }) {
     if (this.started || !Number.isInteger(size) || size <= 0 || size > MAX_ROM) return;
     if (this.romHash && !this.incoming
       && !window.confirm('El anfitrión usa otro juego. ¿Descargar el suyo y reemplazar el que tienes cargado?')) {
@@ -740,6 +766,9 @@ export class GuestRoom extends Room {
       this.ui.status('No se descargó el juego: no puedes entrar a esta sala.');
       return;
     }
+    this.resumed = true; // la sala responde: no hay que seguir reconectando
+    const kept = this.incoming;
+    if (kept && kept.hash === hash && kept.bytes.length === size && kept.got === from) return;
     this.incoming = { name: String(name || 'juego.gba').slice(0, 100), hash, bytes: new Uint8Array(size), got: 0 };
     this.ui.status('Descargando el juego del anfitrión… 0 %');
   }
@@ -748,6 +777,7 @@ export class GuestRoom extends Room {
     const file = this.incoming;
     const part = toBytes(data);
     if (!file || !part || at !== file.got || at + part.length > file.bytes.length) return;
+    this.resumed = true;
     file.bytes.set(part, at);
     file.got += part.length;
     this.ui.status(`Descargando el juego del anfitrión… ${Math.floor((file.got * 100) / file.bytes.length)} %`);
