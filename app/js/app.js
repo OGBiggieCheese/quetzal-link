@@ -4,6 +4,7 @@ import { AudioOut } from './media.js';
 import { initInput } from './input.js';
 import { HostRoom, GuestRoom } from './room.js';
 import * as store from './store.js';
+import { loadEmotes, isEmote, emoteNames, emoteImage, remember, withEmotes } from './emotes.js';
 
 const $ = (id) => document.getElementById(id);
 const audio = new AudioOut();
@@ -33,11 +34,13 @@ function status(text) {
 // ---- Archivos ----
 
 async function refreshFiles() {
-  $('rom-info').textContent = rom ? `Cargada: ${rom.name}` : 'Sin ROM. No se sube a ningún sitio.';
+  $('rom-info').textContent = rom ? rom.name : 'Elegir .gba';
+  $('rom-file').parentElement.classList.toggle('ok', !!rom);
   const save = await store.getFile('save');
+  $('save-file').parentElement.classList.toggle('ok', !!save);
   $('save-info').textContent = save
-    ? `Partida guardada en este dispositivo: ${new Date(save.date).toLocaleString('es')}`
-    : 'Sin partida: empezarás una nueva.';
+    ? `Guardada ${new Date(save.date).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}`
+    : 'Nueva (o elegir .sav)';
   $('save-export').disabled = !save;
   const old = await store.history();
   $('save-history').replaceChildren(...old.map((entry, i) => new Option(new Date(entry.date).toLocaleString('es'), i)));
@@ -68,13 +71,16 @@ $('save-file').onchange = async (e) => {
 
 $('save-export').onclick = async () => {
   const save = await store.getFile('save');
-  if (!save) return;
+  if (save) download(save.bytes, 'quetzal.sav');
+};
+
+function download(bytes, name) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([save.bytes]));
-  link.download = 'quetzal.sav';
+  link.href = URL.createObjectURL(new Blob([bytes]));
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-};
+}
 
 $('save-restore').onclick = async () => {
   const entry = (await store.history())[$('save-history').value];
@@ -233,16 +239,24 @@ function fly(from, text) {
   const layer = $('danmaku');
   if (!layer.clientWidth || layer.childElementCount > 30) return;
   const item = document.createElement('span');
-  item.textContent = text;
+  item.append(...withEmotes(text));
   item.title = from;
+  if (isReaction(text)) {
+    item.className = 'reaction';
+    item.append(Object.assign(document.createElement('small'), { textContent: from }));
+  }
   item.style.color = COLORS[Math.max(0, names.indexOf(from)) % COLORS.length];
   const now = performance.now();
-  const lane = laneBusyUntil.indexOf(Math.min(...laneBusyUntil));
+  // Los grandes ocupan dos filas.
+  const tall = item.className === 'reaction';
+  const lanes = laneBusyUntil.slice(0, tall ? LANES - 1 : LANES);
+  const lane = lanes.indexOf(Math.min(...lanes));
   item.style.top = `${(lane * 100) / LANES}%`;
   layer.append(item);
   const distance = layer.clientWidth + item.offsetWidth;
   const duration = 6000;
   laneBusyUntil[lane] = now + (duration * (item.offsetWidth + 24)) / distance;
+  if (tall) laneBusyUntil[lane + 1] = laneBusyUntil[lane];
   item.animate(
     [{ transform: `translateX(${layer.clientWidth}px)` }, { transform: `translateX(${-item.offsetWidth}px)` }],
     { duration, easing: 'linear' },
@@ -258,6 +272,72 @@ window.addEventListener('keydown', (e) => {
   $('chat-input').focus();
 });
 $('chat-input').addEventListener('keydown', (e) => { if (e.key === 'Escape') e.target.blur(); });
+
+// ---- Reacciones rápidas ----
+
+// Viajan como un mensaje de chat de un solo símbolo.
+const REACTIONS = ['😂', '🔥', '😱', '👏', '💀', '❤️'];
+let reactedAt = 0;
+
+// Un emoji de la barra o un emote solo se ve en grande.
+const isReaction = (text) => REACTIONS.includes(text) || isEmote(text);
+
+const emoteGrid = Object.assign(document.createElement('div'), { id: 'emotes', hidden: true });
+
+function closeReactions() {
+  $('reactions').classList.remove('open');
+  emoteGrid.hidden = true;
+}
+
+function react(symbol) {
+  closeReactions();
+  if (!room || !symbol || performance.now() - reactedAt < 600) return;
+  reactedAt = performance.now();
+  if (isEmote(symbol)) remember(symbol);
+  room.chat(symbol);
+}
+
+function reactionButton(content, title, onClick) {
+  const button = Object.assign(document.createElement('button'), { type: 'button', title });
+  button.append(content);
+  button.onclick = () => { button.blur(); onClick(); };
+  return button;
+}
+
+// Las imágenes se piden al abrir la cuadrícula, no antes.
+async function showEmotes() {
+  emoteGrid.hidden = false;
+  emoteGrid.textContent = 'Cargando emotes…';
+  try {
+    await loadEmotes();
+  } catch (_) {
+    emoteGrid.textContent = 'No se pudieron cargar los emotes de 7TV.';
+    return;
+  }
+  emoteGrid.replaceChildren(...emoteNames().map((name) => reactionButton(emoteImage(name, '1x'), name, () => react(name))));
+}
+
+const moreEmotes = reactionButton('Emotes', 'Emotes de 7TV', () => {
+  if (emoteGrid.hidden) showEmotes();
+  else emoteGrid.hidden = true;
+});
+moreEmotes.id = 'more-emotes';
+$('reactions').replaceChildren(
+  ...REACTIONS.map((symbol, i) => reactionButton(symbol, `Tecla ${i + 1}`, () => react(symbol))),
+  moreEmotes,
+  emoteGrid,
+);
+$('react').onclick = () => {
+  if ($('reactions').classList.toggle('open')) showEmotes();
+  else closeReactions();
+};
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('#reactions, #react')) closeReactions();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('game').hidden || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (/^(Digit|Numpad)[1-6]$/.test(e.code)) react(REACTIONS[Number(e.code.slice(-1)) - 1]);
+});
 
 // ---- Cable ----
 
@@ -296,11 +376,18 @@ const ui = {
     $('lobby-mode').textContent = mode === 'video' ? 'Modo B · emula el anfitrión' : 'Modo A · todos emulan';
     $('lobby-players').replaceChildren(...list.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
     $('start').hidden = !host;
+    if (host) localStorage.setItem('last-room', JSON.stringify({ code, mode, at: Date.now() }));
+    else $('lobby-mode').textContent += ' · El anfitrión guarda una copia de tu partida.';
+  },
+  friendSave(name, bytes) {
+    writing = writing.then(() => store.putFriendSave(name, bytes))
+      .catch(() => status(`No se pudo guardar la copia de ${name}`));
   },
   start({ seat, names: list, groups, host }) {
     mySeat = seat;
     names = list;
     show('game');
+    loadEmotes().catch(() => {}); // para ver como imagen los que manden los demás
     teams = [];
     buildScreens(list.length);
     watch(seat);
@@ -322,10 +409,10 @@ const ui = {
   chat({ from, text }) {
     if (from !== 'Sala') fly(from, text);
     const item = document.createElement('li');
-    item.append(Object.assign(document.createElement('b'), { textContent: `${from}: ` }), text);
+    item.append(Object.assign(document.createElement('b'), { textContent: `${from}: ` }), ...withEmotes(text));
     $('chat-log').append(item);
     $('chat-log').scrollTop = $('chat-log').scrollHeight;
-    if ($('panel').hidden) $('toggle-panel').textContent = 'Cable y chat •';
+    if ($('panel').hidden && !isReaction(text)) $('toggle-panel').textContent = 'Cable y chat •';
   },
   ask(from) {
     $('ask-text').textContent = `${names[from]} quiere conectar el cable solo contigo (intercambio o combate).`;
@@ -360,20 +447,20 @@ const ui = {
 
 // ---- Botones ----
 
-async function enter(create) {
+async function enter(create, previous) {
   audio.unlock();
   const name = $('name').value.trim();
   const code = $('code').value.trim();
   if (!name) { status('Escribe tu nombre'); return; }
-  const mode = document.querySelector('input[name="mode"]:checked').value;
+  const mode = previous?.mode || document.querySelector('input[name="mode"]:checked').value;
   if (create && !rom) { status('Elige primero tu ROM'); return; }
   if (!create && code.length !== 6) { status('El código tiene 6 caracteres'); return; }
   localStorage.setItem('name', name);
-  $('create').disabled = $('join').disabled = true;
+  $('create').disabled = $('join').disabled = $('reopen').disabled = true;
   status('Conectando…');
   try {
     const save = (await store.getFile('save'))?.bytes || null;
-    const options = { ui, name, save, mode, code, rom: rom?.bytes, romHash: rom?.hash || null };
+    const options = { ui, name, save, mode, code, reopen: previous?.code, rom: rom?.bytes, romHash: rom?.hash || null };
     room = create ? new HostRoom(options) : new GuestRoom(options);
     status('');
     await room.open();
@@ -382,8 +469,52 @@ async function enter(create) {
     room = null;
     status(err.message || 'No se pudo conectar');
   }
-  $('create').disabled = $('join').disabled = false;
+  $('create').disabled = $('join').disabled = $('reopen').disabled = false;
 }
+
+// La última sala creada aquí se puede reabrir con el mismo código durante un día.
+function lastRoom() {
+  try {
+    const last = JSON.parse(localStorage.getItem('last-room'));
+    return last && Date.now() - last.at < 86400000 && /^[A-Z0-9]{6}$/.test(last.code) ? last : null;
+  } catch (_) {
+    return null;
+  }
+}
+if (lastRoom()) {
+  $('reopen').textContent = `Reabrir la sala ${lastRoom().code}`;
+  $('reopen').hidden = false;
+}
+$('reopen').onclick = () => enter(true, lastRoom());
+
+async function shareRoom() {
+  const url = new URL(location.href);
+  url.search = `?sala=${room.code}`;
+  const text = `Entra a mi sala de Quetzal Link: ${room.code}`;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Quetzal Link', text, url: url.href });
+    } catch (_) { /* se cerró sin compartir */ }
+    return;
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url.href}`)}`, '_blank', 'noopener');
+}
+$('share').onclick = shareRoom;
+$('share-game').onclick = () => { openDrawer(false); shareRoom(); };
+
+async function refreshFriends() {
+  const friends = await store.friendSaves();
+  const options = friends.flatMap((friend) => friend.versions.map((version, i) =>
+    new Option(`${friend.name} · ${new Date(version.date).toLocaleString('es')}`, `${i}:${friend.name}`)));
+  $('friend-save').replaceChildren(...options);
+  $('friends-box').hidden = !options.length;
+}
+$('friend-download').onclick = async () => {
+  const [index, ...rest] = $('friend-save').value.split(':');
+  const friend = (await store.friendSaves()).find((f) => f.name === rest.join(':'));
+  if (friend?.versions[index]) download(friend.versions[index].bytes, `quetzal-${friend.name.replace(/[^\p{L}\p{N}_-]+/gu, '_')}.sav`);
+};
+refreshFriends().catch(() => {});
 
 $('create').onclick = () => enter(true);
 $('join').onclick = () => enter(false);
@@ -450,6 +581,65 @@ document.addEventListener('visibilitychange', () => {
     navigator.wakeLock.request('screen').then((lock) => { wakeLock = lock; }).catch(() => {});
   }
 });
+
+// ---- Ajuste de los controles táctiles ----
+
+const CONTROL_DEFAULTS = { size: 100, opacity: 100 };
+
+function applyControls({ size, opacity }) {
+  const clamp = (value, min, max, fallback) => (Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback);
+  const values = { size: clamp(size, 80, 130, 100), opacity: clamp(opacity, 20, 100, 100) };
+  $('ctrl-size').value = values.size;
+  $('ctrl-opacity').value = values.opacity;
+  document.documentElement.style.setProperty('--ctrl-scale', values.size / 100);
+  document.documentElement.style.setProperty('--ctrl-opacity', values.opacity / 100);
+  return values;
+}
+
+function savedControls() {
+  try {
+    return { ...CONTROL_DEFAULTS, ...JSON.parse(localStorage.getItem('controls')) };
+  } catch (_) {
+    return CONTROL_DEFAULTS;
+  }
+}
+
+const storeControls = (values) => localStorage.setItem('controls', JSON.stringify(applyControls(values)));
+$('ctrl-size').oninput = $('ctrl-opacity').oninput = () =>
+  storeControls({ size: Number($('ctrl-size').value), opacity: Number($('ctrl-opacity').value) });
+$('ctrl-reset').onclick = () => storeControls(CONTROL_DEFAULTS);
+$('ctrl-done').onclick = () => { $('controls-panel').hidden = true; };
+$('adjust').onclick = () => {
+  openDrawer(false);
+  $('panel').hidden = true;
+  $('controls-panel').hidden = !$('controls-panel').hidden;
+};
+applyControls(savedControls());
+
+// ---- Instalar como app ----
+
+const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone;
+const apple = /iPhone|iPad|iPod/.test(navigator.userAgent);
+let installPrompt = null;
+
+if (!installed && matchMedia('(pointer: coarse)').matches) {
+  $('install-box').hidden = false;
+  $('install-hint').textContent = apple
+    ? 'En Safari: Compartir → Añadir a pantalla de inicio. Ojo: la app instalada guarda sus partidas aparte. Antes descarga tu partida y luego impórtala dentro de la app, junto con la ROM.'
+    : 'Si no ves el botón: menú ⋮ del navegador → Instalar app o Añadir a pantalla de inicio.';
+}
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $('install-box').hidden = false;
+  $('install').hidden = false;
+});
+$('install').onclick = async () => {
+  $('install').hidden = true;
+  await installPrompt?.prompt();
+  installPrompt = null;
+};
+window.addEventListener('appinstalled', () => { $('install-box').hidden = true; });
 
 // ---- Arranque ----
 

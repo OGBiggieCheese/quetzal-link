@@ -996,7 +996,20 @@ void mgs_set_cable(int g0, int g1, int g2, int g3) {
 			g_users[i].wake = user_wake;
 			GBASIOLockstepDriverCreate(&g_drivers[i], &g_users[i]);
 			GBASIOLockstepCoordinatorAttach(coord, &g_drivers[i]);
+			/* Forget the current serial mode so it is announced below. */
+			((struct GBA*) p->core->board)->sio.mode = (enum GBASIOMode) -1;
 			p->core->setPeripheral(p->core, mPERIPH_GBA_LINK_PORT, &g_drivers[i]);
+		}
+		/* A game that is already running will not set its mode again, and the
+		 * others would wait for it forever. With everyone plugged in, make each
+		 * console re-read its registers as if the game had just written them. */
+		for (i = 0; i < g_count; ++i) {
+			struct Player* p = &g_players[i];
+			if (groups[i] != g || !p->running || p->platform != mPLATFORM_GBA) {
+				continue;
+			}
+			struct GBASIO* sio = &((struct GBA*) p->core->board)->sio;
+			GBASIOWriteRCNT(sio, sio->rcnt);
 		}
 	}
 }

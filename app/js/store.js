@@ -45,6 +45,23 @@ export async function putSave(bytes) {
   await putFile('save', { bytes, date: Date.now() });
 }
 
+// Copias de las partidas de los amigos, que guarda el anfitrión. Se conservan
+// las últimas versiones de cada uno.
+const FRIEND = 'friend:';
+const FRIEND_VERSIONS = 5;
+
+export async function putFriendSave(name, bytes) {
+  const entry = await getFile(FRIEND + name);
+  const versions = entry?.versions || [];
+  if (versions[0] && sameBytes(versions[0].bytes, bytes)) return;
+  versions.unshift({ bytes, date: Date.now() });
+  await putFile(FRIEND + name, { name, versions: versions.slice(0, FRIEND_VERSIONS) });
+}
+
+export async function friendSaves() {
+  return (await tx('files', 'readonly', (s) => s.getAll(IDBKeyRange.bound(FRIEND, `${FRIEND}￿`)))) || [];
+}
+
 // Copia en el disco del PC que ejecuta server.js. En un hosting estático no existe.
 const backupUrl = (player) => `api/save?player=${encodeURIComponent(player)}`;
 
