@@ -285,7 +285,7 @@ EMSCRIPTEN_KEEPALIVE
 void mgs_init(int count) {
 	/* Silent-by-default logger: suppress DEBUG/INFO so mLog never falls back to
 	 * printf/vprintf (see the logging note above). WARN/ERROR/FATAL still pass. */
-	install_logger(mLOG_WARN | mLOG_ERROR | mLOG_FATAL | mLOG_GAME_ERROR, false);
+	install_logger(mLOG_FATAL, false); /* quetzalLink: game errors flood the console and cost frames */
 	g_count = count < 1 ? 1 : (count > MAX_PLAYERS ? MAX_PLAYERS : count);
 	memset(g_players, 0, sizeof(g_players));
 	memset(g_asleep, 0, sizeof(g_asleep));
@@ -1090,4 +1090,24 @@ void mgs_hold_clock(int ms) {
 			g_players[i].core->rtc.value -= ms;
 		}
 	}
+}
+
+/* Read-only view of one console's external work RAM (256 KiB), for the team panel. */
+EMSCRIPTEN_KEEPALIVE
+uint8_t* mgs_wram(int player) {
+	if (player < 0 || player >= g_count || !g_players[player].running || g_players[player].platform != mPLATFORM_GBA) {
+		return NULL;
+	}
+	struct GBA* gba = g_players[player].core->board;
+	return (uint8_t*) gba->memory.wram;
+}
+
+/* Same for internal work RAM (32 KiB), where the game keeps its "in battle" flag. */
+EMSCRIPTEN_KEEPALIVE
+uint8_t* mgs_iwram(int player) {
+	if (player < 0 || player >= g_count || !g_players[player].running || g_players[player].platform != mPLATFORM_GBA) {
+		return NULL;
+	}
+	struct GBA* gba = g_players[player].core->board;
+	return (uint8_t*) gba->memory.iwram;
 }

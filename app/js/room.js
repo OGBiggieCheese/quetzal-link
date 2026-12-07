@@ -11,6 +11,7 @@ import { startTicker, FrameEncoder } from './media.js';
 import { readKeys } from './input.js';
 import { sameBytes, isBlank } from './store.js';
 import * as net from './net.js';
+import { createTeamReader } from './team.js';
 
 const PREFIX = 'quetzal-link-2-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -51,7 +52,7 @@ const send = (conn, message) => {
 
 // Base común: estado visible de la sala y guardado de la partida propia.
 class Room {
-  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save }
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, teams }
   constructor({ ui, name, save }) {
     this.ui = ui;
     this.name = cleanName(name);
@@ -247,6 +248,7 @@ export class HostRoom extends Room {
       }
       Object.assign(old, { conn, link, gone: false, saveSent: null, keyId: 0, seenAt: performance.now() });
       send(conn, this.startMessage(old));
+      this.teamsSent = '';
       this.say('Sala', `${name} volvió`);
       return;
     }
@@ -300,6 +302,8 @@ export class HostRoom extends Room {
     const now = Date.now();
     this.rtc = now - new Date(now).getTimezoneOffset() * 60000;
     this.engine.start(count, this.rom, this.saves, this.rtc);
+    this.readTeam = createTeamReader(this.rom);
+    this.teamsSent = '';
     this.groups = new Array(count).fill(0);
     this.encoders = Array.from({ length: count }, () => new FrameEncoder());
     this.guests.forEach((g) => { g.ready = this.mode === 'video'; g.seenAt = performance.now(); });
@@ -342,6 +346,7 @@ export class HostRoom extends Room {
     if (now - this.savedAt > SAVE_EVERY_MS) {
       this.savedAt = now;
       this.collectSaves();
+      this.publishTeams();
       if (this.mode === 'video') {
         for (const g of this.guests) if (!g.gone && now - g.seenAt > SILENCE_MS) {
           this.onLeave(g.conn);
@@ -350,6 +355,18 @@ export class HostRoom extends Room {
       }
     }
     this.countFrame(now, { ping: null });
+  }
+
+  // El anfitrión lee los equipos y los reparte: sirve igual en los dos modos.
+  publishTeams() {
+    if (!this.readTeam) return;
+    const teams = Array.from({ length: this.engine.count }, (_, seat) =>
+      this.readTeam(this.engine.wram(seat), this.engine.iwram(seat)));
+    const text = JSON.stringify(teams);
+    if (text === this.teamsSent) return;
+    this.teamsSent = text;
+    this.broadcast({ t: 'teams', teams });
+    this.ui.teams(teams);
   }
 
   frame() {
@@ -607,6 +624,9 @@ export class GuestRoom extends Room {
       case 'save':
         // El anfitrión ya comprobó que la escritura había terminado.
         this.keepSave(toBytes(message.data), true);
+        break;
+      case 'teams':
+        this.ui.teams(message.teams);
         break;
       case 'cable':
         this.groups = message.groups;

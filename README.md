@@ -33,6 +33,12 @@ pulsad *Cable y chat → Solo con…*, el otro acepta y volved a entrar al cable
 La copia en el PC no existe si la web está en un hosting estático. Cualquiera en
 tu red local que sepa tu nombre puede leer esa copia.
 
+## Equipos y combates
+
+Junto a la pantalla que miras se ve su equipo (nombre, nivel y vida), y avisa cuando
+un amigo entra en combate. Las direcciones de memoria (`app/js/team.js`) son de Moemon
+Quetzal español Alpha 9v1; en otra versión puede no aparecer nada.
+
 ## Fluidez
 
 - **Qué modo usar:** el A si todos los dispositivos aguantan (ver `bench.html`); el B si alguno no.
