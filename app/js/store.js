@@ -52,6 +52,36 @@ export async function removeSave() {
   await tx('files', 'readwrite', (s) => s.delete('save'));
 }
 
+// Copia en una carpeta del PC que elige el jugador (solo Chrome y Edge de
+// escritorio). Un archivo por día de juego: Quetzal07-12-2026.sav.
+const RW = { mode: 'readwrite' };
+const allowed = async (dir) => !dir.queryPermission || (await dir.queryPermission(RW)) === 'granted';
+
+// Tras reabrir el navegador hay que volver a dar permiso, y solo tras un clic.
+export async function askFolder() {
+  const dir = await getFile('folder');
+  if (dir && !(await allowed(dir))) await dir.requestPermission(RW);
+}
+
+// Devuelve el nombre del archivo escrito, null si no hay carpeta o false si falló.
+export async function copyToFolder(bytes) {
+  const dir = await getFile('folder').catch(() => null);
+  if (!dir) return null;
+  try {
+    if (!(await allowed(dir))) return false;
+    const day = new Date();
+    const two = (n) => String(n).padStart(2, '0');
+    const name = `Quetzal${two(day.getDate())}-${two(day.getMonth() + 1)}-${day.getFullYear()}.sav`;
+    const file = await dir.getFileHandle(name, { create: true });
+    const out = await file.createWritable();
+    await out.write(bytes);
+    await out.close();
+    return name;
+  } catch (_) {
+    return false;
+  }
+}
+
 // Copias de las partidas de los amigos, que guarda el anfitrión. Se conservan
 // las últimas versiones de cada uno.
 const FRIEND = 'friend:';
