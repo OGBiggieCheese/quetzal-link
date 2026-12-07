@@ -21,12 +21,14 @@ let noticeTimer = 0;
 let source = null; // motor con fotogramas pendientes de dibujar
 let paints = 0;
 let teams = []; // equipo y combate de cada asiento
+let pings = []; // ms de cada asiento contra el anfitrión
 
 function show(id) {
   for (const view of ['home', 'lobby', 'game']) $(view).hidden = view !== id;
 }
 
-function status(text) {
+function status(text, saved = false) {
+  $('status').classList.toggle('saved', saved);
   $('status').textContent = text;
   $('status').hidden = !text;
 }
@@ -192,11 +194,46 @@ $('menu').onclick = () => openDrawer(!drawerOpen());
 
 // ---- Equipos y combates ----
 
-function drawTeams() {
-  screens.forEach((s, seat) => {
-    s.caption.textContent = teams[seat]?.battle ? `⚔ ${s.label} · en combate` : s.label;
+// Un color fijo por asiento, igual en pantallas, sala, chat y mensajes.
+const COLORS = ['#6fd3b2', '#ffe66d', '#7ee8fa', '#ff9ecb'];
+const colorOf = (seat) => COLORS[seat % COLORS.length];
+const pingLevel = (ms) => (ms === -1 || ms >= 200 ? 'bad' : ms >= 100 ? 'fair' : 'good');
+
+const pingText = (seat) => {
+  const ms = pings[seat];
+  if (ms === -1) return 'sin conexión';
+  return Number.isFinite(ms) ? `${ms} ms` : '';
+};
+
+function drawLobbyPings() {
+  [...$('lobby-players').children].forEach((item, seat) => {
+    const ping = pingText(seat);
+    item.style.color = colorOf(seat);
+    if (ping) {
+      item.dataset.ping = ping;
+      item.dataset.level = pingLevel(pings[seat]);
+    } else {
+      delete item.dataset.ping;
+      delete item.dataset.level;
+    }
   });
-  if (screens[watching]) $('main-label').textContent = screens[watching].caption.textContent;
+}
+
+function drawCaptions() {
+  screens.forEach((s, seat) => {
+    const label = teams[seat]?.battle ? `⚔ ${s.label} · en combate` : s.label;
+    const ping = pingText(seat);
+    const name = Object.assign(document.createElement('span'), { textContent: label });
+    name.style.color = colorOf(seat);
+    s.caption.replaceChildren(name);
+    if (!ping) return;
+    s.caption.append(' · ', Object.assign(document.createElement('span'), { textContent: ping, className: `ping-${pingLevel(pings[seat])}` }));
+  });
+  if (screens[watching]) $('main-label').replaceChildren(...[...screens[watching].caption.childNodes].map((node) => node.cloneNode(true)));
+}
+
+function drawTeams() {
+  drawCaptions();
   const list = teams[watching]?.team || [];
   $('team').replaceChildren(...list.map((mon) => {
     const item = document.createElement('li');
@@ -231,7 +268,6 @@ function alertBattle(seat) {
 // ---- Mensajes sobre la pantalla ----
 
 const LANES = 6;
-const COLORS = ['#ffffff', '#ffe66d', '#7ee8fa', '#ff9ecb'];
 const laneBusyUntil = new Array(LANES).fill(0);
 
 // Cruza de derecha a izquierda por la fila que lleve más tiempo libre.
@@ -245,7 +281,7 @@ function fly(from, text) {
     item.className = 'reaction';
     item.append(Object.assign(document.createElement('small'), { textContent: from }));
   }
-  item.style.color = COLORS[Math.max(0, names.indexOf(from)) % COLORS.length];
+  item.style.color = colorOf(Math.max(0, names.indexOf(from)));
   const now = performance.now();
   // Los grandes ocupan dos filas.
   const tall = item.className === 'reaction';
@@ -381,10 +417,12 @@ const ui = {
     status(count ? 'Enviando el juego… espera antes de empezar.' : '');
   },
   lobby({ code, mode, names: list, host }) {
+    names = list;
     show('lobby');
     $('lobby-code').textContent = code;
     $('lobby-mode').textContent = mode === 'video' ? 'Modo B · emula el anfitrión' : 'Modo A · todos emulan';
     $('lobby-players').replaceChildren(...list.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
+    drawLobbyPings();
     $('start').hidden = !host;
     if (host) localStorage.setItem('last-room', JSON.stringify({ code, mode, at: Date.now() }));
     else $('lobby-mode').textContent += ' · El anfitrión guarda una copia de tu partida.';
@@ -416,10 +454,17 @@ const ui = {
   audio: (pcm, rate, channels) => audio.play(pcm, rate, channels),
   cable: drawCable,
   teams: showTeams,
+  pings(next) {
+    pings = next;
+    drawLobbyPings();
+    drawCaptions();
+  },
   chat({ from, text }) {
     if (from !== 'Sala') fly(from, text);
     const item = document.createElement('li');
-    item.append(Object.assign(document.createElement('b'), { textContent: `${from}: ` }), ...withEmotes(text));
+    const author = Object.assign(document.createElement('b'), { textContent: `${from}: ` });
+    if (names.includes(from)) author.style.color = colorOf(names.indexOf(from));
+    item.append(author, ...withEmotes(text));
     $('chat-log').append(item);
     $('chat-log').scrollTop = $('chat-log').scrollHeight;
     if ($('panel').hidden && !isReaction(text)) $('toggle-panel').textContent = 'Cable y chat •';
@@ -433,9 +478,9 @@ const ui = {
   status,
   stats({ fps, ping, behind }) {
     const parts = [`${fps} fps`];
-    if (ping !== null) parts.push(`ping ${ping} ms`);
     if (behind > 10) parts.push(`atrasado ${behind}`);
     $('stats').textContent = parts.join(' · ');
+    if (ping !== null) $('stats').append(' · ', Object.assign(document.createElement('span'), { textContent: `ping ${ping} ms`, className: `ping-${pingLevel(ping)}` }));
   },
   save(bytes) {
     const player = room.name;
@@ -448,7 +493,7 @@ const ui = {
         return;
       }
       const onPc = await store.backupToPc(player, bytes);
-      status(onPc ? 'Partida guardada (dispositivo y PC)' : 'Partida guardada en este dispositivo');
+      status(onPc ? '✓ Partida guardada (dispositivo y PC)' : '✓ Partida guardada en este dispositivo', true);
       clearTimeout(noticeTimer);
       noticeTimer = setTimeout(() => status(''), 3000);
     });
@@ -558,6 +603,40 @@ $('mute').onclick = () => {
   audio.muted = !audio.muted;
   $('mute').textContent = audio.muted ? 'Sonido: no' : 'Sonido: sí';
 };
+const storedVolume = Number(localStorage.getItem('volume') ?? 100);
+$('volume').value = Number.isFinite(storedVolume) ? storedVolume : 100;
+audio.setVolume($('volume').value / 100);
+$('volume').oninput = (e) => {
+  audio.unlock();
+  audio.muted = false;
+  $('mute').textContent = 'Sonido: sí';
+  audio.setVolume(e.target.value / 100);
+  localStorage.setItem('volume', e.target.value);
+};
+// Que las flechas vuelvan a mover al personaje, no la barra.
+$('volume').onchange = (e) => e.target.blur();
+
+// Imagen de la pantalla que se está mirando, ampliada sin suavizar.
+$('shot').onclick = () => {
+  const big = Object.assign(document.createElement('canvas'), { width: WIDTH * 4, height: HEIGHT * 4 });
+  const ctx = big.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage($('main-canvas'), 0, 0, big.width, big.height);
+  big.toBlob(async (blob) => {
+    if (!blob) return;
+    const name = `quetzal-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
+    const file = new File([blob], name, { type: 'image/png' });
+    // En el móvil, compartir permite guardarla en la galería.
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file] }).catch(() => {});
+      return;
+    }
+    const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }, 'image/png');
+};
+
 $('fullscreen').onclick = () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen?.();
@@ -682,3 +761,10 @@ $('code').value = new URLSearchParams(location.search).get('sala') || '';
 navigator.storage?.persist?.(); // que el navegador no borre las partidas
 store.getFile('rom').then((saved) => { rom = saved || null; return refreshFiles(); })
   .catch(() => status('Este navegador no permite guardar archivos (¿modo privado?)'));
+
+// El menú ≡ de la portada se cierra al pulsar fuera de él o con Escape.
+const homeMenu = document.querySelector('#home .more');
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.more .sheet, .more summary')) homeMenu.open = false;
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') homeMenu.open = false; });

@@ -20,6 +20,7 @@
 
   <details class="more">
     <summary aria-label="Menú">≡</summary>
+    <div class="sheet">
     <h2>Copias de seguridad</h2>
     <div class="row">
       <button id="save-export" type="button">Descargar mi partida</button>
@@ -44,7 +45,22 @@
     </div>
     <p class="hint">Tu juego y tu partida se quedan en este dispositivo.</p>
     <p><a href="bench.html">Probar el rendimiento de este dispositivo</a></p>
+    </div>
   </details>
+
+  <div class="rows">
+    <label class="item"><b>Nombre</b>
+      <input id="name" maxlength="16" autocomplete="nickname" placeholder="Escríbelo aquí">
+    </label>
+    <label class="item file">
+      <input type="file" id="rom-file" accept=".gba">
+      <b>Juego</b><span id="rom-info"></span>
+    </label>
+    <label class="item file">
+      <input type="file" id="save-file" accept=".sav,.srm">
+      <b>Partida</b><span id="save-info"></span>
+    </label>
+  </div>
 
   <div class="play">
     <label for="code">Código de sala</label>
@@ -61,20 +77,6 @@
       <label class="for-inputs share"><input type="checkbox" id="share-rom"> Enviar mi juego a quien no lo tenga</label>
       <p class="for-video">Para móviles flojos. Los demás solo necesitan su partida.</p>
     </div>
-  </div>
-
-  <div class="rows">
-    <label class="item"><b>Nombre</b>
-      <input id="name" maxlength="16" autocomplete="nickname" placeholder="Escríbelo aquí">
-    </label>
-    <label class="item file">
-      <input type="file" id="rom-file" accept=".gba">
-      <b>Juego</b><span id="rom-info"></span>
-    </label>
-    <label class="item file">
-      <input type="file" id="save-file" accept=".sav,.srm">
-      <b>Partida</b><span id="save-info"></span>
-    </label>
   </div>
 </main>
 
@@ -101,6 +103,8 @@
     <span class="grow"></span>
     <button id="toggle-panel" type="button">Cable y chat</button>
     <button id="mute" type="button">Sonido: sí</button>
+    <input type="range" id="volume" min="0" max="100" step="5" aria-label="Volumen" title="Volumen">
+    <button id="shot" type="button">Captura</button>
     <button id="adjust" type="button">Controles</button>
     <button id="share-game" type="button">Compartir sala</button>
     <button id="fullscreen" type="button">Pantalla completa</button>

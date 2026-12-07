@@ -28,6 +28,14 @@ button:disabled { opacity: .5; cursor: default; }
 #lobby-players { list-style: none; padding: 0; margin: 0 0 24px; text-align: left; }
 #lobby-players li { display: flex; justify-content: space-between; padding: 12px 0; border-top: 1px solid #333; }
 #lobby-players li::after { content: "listo"; color: #6fd3b2; font-size: .85rem; }
+#lobby-players li[data-ping]::after { content: "listo · " attr(data-ping); }
+#lobby-players li[data-level="fair"]::after { color: #ffe66d; }
+#lobby-players li[data-level="bad"]::after { color: #ff6b6b; }
+.ping-good { color: #6fd3b2; }
+.ping-fair { color: #ffe66d; }
+.ping-bad { color: #ff6b6b; }
+#status.saved { top: 66px; bottom: auto; border-color: #6fd3b2; color: #6fd3b2; z-index: 9; }
+#volume { width: 90px; padding: 0; border: 0; accent-color: #6fd3b2; }
 #start { align-self: center; display: grid; justify-items: center; gap: 8px; padding: 0; border: 0; background: none; font-size: .9rem; }
 #start b { display: grid; place-items: center; width: 88px; height: 88px; border: 2px solid #fff; border-radius: 50%; font-size: 1.6rem; font-weight: 400; }
 #start:not(:disabled):active { background: none; }
@@ -41,7 +49,7 @@ button:disabled { opacity: .5; cursor: default; }
 #home input, #home select, #home button { background: transparent; color: #fff; border: 2px solid #ffffffa6; border-radius: 10px; }
 #home select option { background: #000; }
 #home button:not(:disabled):active { background: #ffffff4d; }
-#home :focus-visible, .file:focus-within b, .modes input:focus-visible + span { outline: 2px solid #6fd3b2; outline-offset: 3px; }
+#home :focus-visible, .modes input:focus-visible + span { outline: 2px solid #6fd3b2; outline-offset: 3px; }
 #home input[type="file"], #home input[type="radio"] { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .top { display: flex; align-items: center; gap: 12px; }
 .top h1 { margin: 0; font-size: .95rem; font-weight: 400; letter-spacing: .35em; line-height: 36px; }
@@ -53,6 +61,8 @@ button:disabled { opacity: .5; cursor: default; }
 .more h2 { margin: 12px 0 8px; font-size: .9rem; }
 .more .row { margin-bottom: 8px; }
 .more select { min-width: 0; }
+/* Sin versiones anteriores no hay nada que elegir. */
+.more .row:has(#save-history:disabled) { display: none; }
 
 .play { display: flex; flex-direction: column; align-items: center; margin: auto 0; padding: 24px 0; }
 .play > label { color: #aaa; font-size: .9rem; margin: 0 0 10px; }
@@ -79,6 +89,18 @@ button:disabled { opacity: .5; cursor: default; }
 .item span { color: #888; font-size: .85rem; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .item.ok span { color: #6fd3b2; }
 #home .item input:not([type="file"]) { flex: 1; min-width: 0; border: 0; border-radius: 0; padding: 0; text-align: right; }
+/* El nombre se edita como una fila más: sin recuadro, el foco se ve en el rótulo. */
+#home .item input:not([type="file"]):focus { outline: none; caret-color: #6fd3b2; }
+.item:focus-within b { color: #6fd3b2; }
+/* En las filas de archivo se marca el valor, que es lo que abre Enter. */
+.file:focus-within span { color: #6fd3b2; text-decoration: underline; text-underline-offset: 6px; }
+/* Las filas van antes en el HTML (orden de Tab); en columna única se ven abajo. */
+#home .rows { order: 1; }
+/* Casilla de "Enviar mi juego" dibujada como interruptor de contorno. */
+#home .share input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 34px; height: 20px; margin: 0; padding: 0; border: 2px solid #ffffff73; border-radius: 20px; cursor: pointer; }
+#home .share input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 10px; height: 10px; border-radius: 50%; background: #888; transition: transform .12s, background .12s; }
+#home .share input:checked { border-color: #6fd3b2; }
+#home .share input:checked::after { background: #6fd3b2; transform: translateX(14px); }
 
 #status { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); margin: 0; width: max-content; max-width: 92vw; background: #000; border: 2px solid #d9b44a; border-radius: 10px; padding: 8px 14px; z-index: 5; }
 
@@ -96,10 +118,11 @@ figure { margin: 0; text-align: center; }
 #danmaku span { position: absolute; left: 0; white-space: nowrap; font-weight: 800; font-size: clamp(15px, 3.4vmin, 28px); line-height: 1.3; text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000; will-change: transform; }
 #danmaku span.reaction { font-size: clamp(30px, 8vmin, 60px); line-height: 1.1; text-align: center; }
 #danmaku small { display: block; font-size: 12px; line-height: 1; }
-#reactions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
+/* Ancho limitado: así la rejilla de emotes queda debajo de la barra, no al lado. */
+#reactions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: 520px; margin: 8px auto 0; }
 #reactions button { font-size: 1.3rem; padding: 4px 10px; }
 #reactions #more-emotes { font-size: .85rem; }
-#emotes { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 4px; flex-basis: 100%; max-width: 520px; max-height: 180px; overflow: auto; overscroll-behavior: contain; font-size: .85rem; }
+#emotes { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 4px; flex: 0 0 100%; max-height: 180px; overflow: auto; overscroll-behavior: contain; font-size: .85rem; }
 #reactions #emotes button { display: grid; place-items: center; height: 40px; padding: 2px; }
 #emotes .emote { height: 32px; max-width: 100%; object-fit: contain; }
 #chat-log .emote { height: 28px; vertical-align: middle; }
@@ -127,6 +150,9 @@ figcaption { font-size: .8rem; color: #888; }
 #team li.fainted { opacity: .45; }
 #battle { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; background: #000; border-color: #ff6b6b; z-index: 6; }
 
+/* Mantener el dedo en la pantalla de juego no debe seleccionar emotes ni textos. */
+#game { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#game input, #chat-log { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
 #touch { display: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
 #touch button { touch-action: none; min-width: 52px; min-height: 52px; padding: 4px; }
 #touch button.on { background: #ffffff4d; }
@@ -226,4 +252,49 @@ figcaption { font-size: .8rem; color: #888; }
   #edge { display: flex; align-items: center; justify-content: flex-end; position: fixed; z-index: 7; top: 70px; bottom: 56px; right: 0; width: calc(24px + env(safe-area-inset-right)); padding: 0; background: none; border: 0; border-radius: 0; touch-action: none; }
   #edge span { width: 4px; height: 64px; margin-right: 3px; background: #ffffff66; border-radius: 2px; }
   #edge[aria-expanded="true"] { right: calc(220px + env(safe-area-inset-right)); width: 24px; }
+}
+
+/* PC: pantalla ancha con ratón. El móvil no entra aquí. */
+@media (pointer: fine) and (min-width: 900px) and (min-height: 560px) {
+  /* Portada en dos columnas: quién eres a la izquierda, la sala a la derecha. */
+  #home:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto; align-content: center; column-gap: 72px; max-width: 980px; padding: 40px 32px; }
+  #home .top { grid-area: 1 / 1; align-self: end; margin-bottom: 36px; }
+  #home .rows { grid-area: 2 / 1; align-self: start; }
+  #home .play { grid-area: 1 / 2 / 3 / 2; margin: 0; padding: 36px 24px; justify-content: center; border: 1px solid #333; border-radius: 20px; }
+  .top img { width: 72px; height: 61px; }
+  .top h1 { font-size: 1.5rem; }
+  .item { min-height: 60px; }
+  .item:hover b { color: #6fd3b2; }
+  #home button:hover b, #start:hover b { background: #ffffff1f; }
+  /* El menú ≡ abre un panel lateral sobre la portada atenuada. */
+  #home .more { position: fixed; top: 24px; right: 24px; z-index: 5; margin: 0; padding: 0; border: 0; }
+  #home .more summary { position: relative; top: 0; right: 0; z-index: 2; background: #000; }
+  #home .more[open]::before { content: ""; position: fixed; inset: 0; background: #000c; }
+  .more .sheet { position: fixed; z-index: 1; top: 0; right: 0; bottom: 0; width: 360px; overflow-y: auto; padding: 84px 28px 28px; background: #000; border-left: 1px solid #333; }
+  .more .sheet h2 { margin: 0 0 12px; font-weight: 400; color: #aaa; }
+  .more .sheet h2 ~ h2, .more .sheet div h2 { margin-top: 28px; }
+  .more .sheet .row { flex-direction: column; align-items: stretch; }
+  .more .sheet button:not(:disabled):hover { background: #ffffff1f; }
+
+  #lobby:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto auto auto; align-content: center; column-gap: 72px; max-width: 980px; padding: 40px 32px; }
+  #lobby .top { grid-area: 1 / 1 / 2 / 3; margin-bottom: 32px; }
+  #lobby .play { grid-area: 2 / 1 / 6 / 2; margin: 0; justify-content: center; border: 1px solid #333; border-radius: 20px; }
+  #lobby-mode { grid-column: 2; margin: 0 0 12px; align-self: end; }
+  #lobby-players { grid-column: 2; }
+  #start, #lobby .before, #lobby .wait { grid-column: 2; justify-self: center; }
+
+  /* Juego: la pantalla ocupa todo lo que puede y los amigos van al costado. */
+  #game { padding: 12px 20px; }
+  #game header { max-width: 1500px; margin: 0 auto; }
+  #stage { flex-wrap: nowrap; justify-content: center; gap: 18px; margin-top: 12px; }
+  #main-canvas { width: min(100vw - 340px, (100vh - 200px) * 1.5); border: 1px solid #333; border-radius: 12px; }
+  #side { display: flex; flex-direction: column; gap: 14px; width: 270px; max-height: calc(100vh - 100px); overflow-y: auto; }
+  #side:not(:has(#thumbs figure:not([hidden]), #team li)) { display: none; }
+  #thumbs { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+  #thumbs canvas { width: 100%; border: 1px solid #333; border-radius: 10px; }
+  #thumbs figure:hover canvas { border-color: #6fd3b2; }
+  #team { flex-basis: auto; }
+  #team li { flex: 1 1 120px; }
+  #panel { position: fixed; z-index: 8; top: 60px; right: 20px; width: 360px; max-height: calc(100vh - 80px); overflow-y: auto; margin: 0; }
+  .keys { max-width: 760px; margin: 8px auto 0; }
 }
