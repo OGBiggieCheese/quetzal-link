@@ -1,0 +1,5 @@
+engine/
+partidas/
+*.sav
+*.gba
+build.log

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prueba de rendimiento</title>
+<style>
+  body { font: 16px system-ui, sans-serif; background: #17181c; color: #eee; margin: 0; padding: 16px; }
+  button { font: inherit; padding: 10px 18px; margin-top: 12px; }
+  table { border-collapse: collapse; margin: 16px 0; width: 100%; max-width: 520px; }
+  td, th { border: 1px solid #444; padding: 6px 10px; text-align: left; }
+  #screens { display: flex; flex-wrap: wrap; gap: 6px; }
+  canvas { width: 240px; max-width: 48%; image-rendering: pixelated; background: #000; }
+</style>
+</head>
+<body>
+<h1>Prueba de rendimiento</h1>
+<p>Elige tu ROM de Quetzal. No se sube a ningún sitio. Tarda cerca de un minuto: deja la pantalla encendida.</p>
+<input type="file" id="rom" accept=".gba">
+<button id="run" disabled>Empezar</button>
+<p id="status"></p>
+<table>
+  <thead><tr><th>Consolas</th><th>FPS máx.</th><th>Resultado</th></tr></thead>
+  <tbody id="results"></tbody>
+</table>
+<div id="screens"></div>
+<script src="mgba-splitscreen-web.js"></script>
+<script>
+(() => {
+  const WARMUP = 600;   // fotogramas previos, para salir de las pantallas en negro
+  const MEASURE = 900;  // fotogramas medidos
+  const CHUNK = 30;     // fotogramas entre respiros para que la página no se congele
+  const $ = (id) => document.getElementById(id);
+  let rom = null;
+  let M = null;
+
+  $('rom').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    rom = new Uint8Array(await file.arrayBuffer());
+    $('run').disabled = false;
+  };
+
+  const pause = () => new Promise((r) => setTimeout(r, 0));
+
+  function loadConsoles(n) {
+    M._mgs_quit();
+    M._mgs_init(n);
+    const ptr = M._malloc(rom.length);
+    if (!ptr) throw new Error('sin memoria');
+    M.HEAPU8.set(rom, ptr);
+    const rc = M._mgs_load_rom(ptr, rom.length);
+    M._free(ptr);
+    if (rc !== 0) throw new Error('la ROM no cargó (código ' + rc + ')');
+  }
+
+  function makeScreens(n) {
+    $('screens').replaceChildren();
+    return Array.from({ length: n }, () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 240;
+      canvas.height = 160;
+      $('screens').appendChild(canvas);
+      const ctx = canvas.getContext('2d', { alpha: false });
+      return { ctx, img: ctx.createImageData(240, 160) };
+    });
+  }
+
+  // Cuesta lo mismo que jugar: emular, drenar audio y dibujar cada consola.
+  function step(screens) {
+    M._mgs_run_frame();
+    M._mgs_get_audio();
+    screens.forEach((s, i) => {
+      const ptr = M._mgs_get_video(i);
+      if (!ptr) return;
+      s.img.data.set(M.HEAPU8.subarray(ptr, ptr + s.img.data.length));
+      s.ctx.putImageData(s.img, 0, 0);
+    });
+  }
+
+  async function measure(n) {
+    loadConsoles(n);
+    const screens = makeScreens(n);
+    for (let i = 0; i < WARMUP; i++) {
+      M._mgs_run_frame();
+      M._mgs_get_audio();
+      if (i % CHUNK === 0) await pause();
+    }
+    let busy = 0;
+    for (let done = 0; done < MEASURE; done += CHUNK) {
+      const start = performance.now();
+      for (let i = 0; i < CHUNK; i++) step(screens);
+      busy += performance.now() - start;
+      await pause();
+    }
+    return MEASURE / (busy / 1000);
+  }
+
+  function verdict(fps) {
+    if (fps >= 90) return 'Va sobrado';
+    if (fps >= 66) return 'Justo, puede dar tirones';
+    return 'No llega';
+  }
+
+  function addRow(cells) {
+    const tr = document.createElement('tr');
+    for (const text of cells) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      tr.appendChild(td);
+    }
+    $('results').appendChild(tr);
+  }
+
+  $('run').onclick = async () => {
+    $('run').disabled = true;
+    $('results').replaceChildren();
+    try {
+      $('status').textContent = 'Cargando el emulador…';
+      M = M || await MgbaSplitScreenWasm();
+      for (let n = 1; n <= 4; n++) {
+        $('status').textContent = `Probando ${n} de 4 consolas…`;
+        const fps = await measure(n);
+        addRow([n, Math.round(fps), verdict(fps)]);
+      }
+      $('status').textContent = 'Listo. Haz una captura de la tabla y pásala. ' + navigator.userAgent;
+    } catch (err) {
+      $('status').textContent = 'Error: ' + (err.message || err);
+    }
+    $('run').disabled = false;
+  };
+})();
+</script>
+</body>
+</html>
