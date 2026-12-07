@@ -54,13 +54,15 @@ function packet(type, byte1, header, payload) {
 }
 
 // ---- Fotogramas (anfitrión → invitados, modo A) ----
+const RESYNC = 0x80;
 
-export function makeRecord(keys, speedIndex, cable) {
+export function makeRecord(keys, speedIndex, cable, resync) {
   const record = new Uint8Array(RECORD);
   const view = new DataView(record.buffer);
   for (let i = 0; i < 4; i++) view.setUint16(i * 2, keys[i] || 0, true);
   let flags = speedIndex << 5;
   if (cable) flags |= CABLE_CHANGE | cable.reduce((bits, group, i) => bits | ((group & 1) << i), 0);
+  if (resync) flags |= RESYNC; // alguien vuelve: todos recargan en este fotograma
   record[8] = flags;
   return record;
 }
@@ -71,6 +73,7 @@ export function readRecord(record, count) {
   return {
     keys: [0, 1, 2, 3].map((i) => view.getUint16(i * 2, true)),
     speed: SPEEDS[(flags >> 5) & 3] || 1,
+    resync: Boolean(flags & RESYNC),
     cable: flags & CABLE_CHANGE ? Array.from({ length: count }, (_, i) => (flags >> i) & 1) : null,
   };
 }

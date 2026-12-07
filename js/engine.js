@@ -3,11 +3,10 @@ export const FPS = 59.7275;
 export const WIDTH = 240;
 export const HEIGHT = 160;
 
-let module = null;
-
-export async function loadEngine() {
-  if (!module) module = await window.MgbaSplitScreenWasm();
-  return module;
+// Un motor nuevo por partida: su memoria es fija y no aguanta arrancar tres
+// consolas dos veces. El anterior lo libera el navegador.
+export function loadEngine() {
+  return window.MgbaSplitScreenWasm();
 }
 
 export class Engine {
@@ -23,6 +22,7 @@ export class Engine {
     M._mgs_quit();
     M._mgs_init(count);
     this.count = count;
+    this.held = 0;
     const rc = this.withBytes(rom, (ptr) => M._mgs_load_rom(ptr, rom.length));
     if (rc !== 0) throw new Error(`La ROM no cargó (código ${rc})`);
     // El juego lee la hora con la zona horaria del navegador: la compensamos
@@ -51,6 +51,7 @@ export class Engine {
   }
 
   setCable(groups) {
+    this.groups = groups.slice();
     const g = [0, 1, 2, 3].map((i) => (i < groups.length ? groups[i] : -1));
     this.M._mgs_set_cable(...g);
   }
@@ -97,7 +98,38 @@ export class Engine {
   }
 
   holdClock(ms) {
+    this.held += ms;
     this.M._mgs_hold_clock(ms);
+  }
+
+  // Todo lo que hace falta para seguir la partida en otro navegador.
+  snapshot() {
+    const M = this.M;
+    const copy = (ptr, size) => M.HEAPU8.slice(ptr, ptr + size);
+    return Array.from({ length: this.count }, (_, seat) => {
+      const save = this.exportSave(seat) || new Uint8Array(0);
+      const size = M._mgs_save_state(seat);
+      if (!size) throw new Error('No se pudo copiar la partida');
+      const state = copy(M._mgs_state_ptr(), size);
+      const length = M._mgs_save_link(seat);
+      return { save, state, link: copy(M._mgs_link_ptr(), length) };
+    });
+  }
+
+  // Quien ya jugaba y quien vuelve cargan igual, y así siguen idénticos.
+  // El orden importa: soltar el cable, reiniciar, cargar y volver a conectar.
+  restore(parts) {
+    const M = this.M;
+    const load = (bytes, fn) => {
+      if (this.withBytes(bytes, fn) !== 0) throw new Error('No se pudo cargar la partida');
+    };
+    M._mgs_set_cable(-1, -1, -1, -1);
+    M._mgs_reset_all();
+    parts.forEach(({ state }, seat) => load(state, (ptr) => M._mgs_load_state_bytes(seat, ptr, state.length)));
+    this.setCable(this.groups);
+    parts.forEach(({ link }, seat) => {
+      if (link.length) load(link, (ptr) => M._mgs_load_link(seat, ptr, link.length));
+    });
   }
 
   hash() {
