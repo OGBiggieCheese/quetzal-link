@@ -88,7 +88,7 @@ export function createTeamReader(rom) {
       const kind = species(id);
       const nick = decode(wram.subarray(PARTY + base + 8, PARTY + base + 18));
       // El primer número de cada Pokémon lo identifica aunque cambie de puesto.
-      team.push({ id: view.getUint32(base, true), name: nick || kind, species: kind, level, hp, max });
+      team.push({ id: view.getUint32(base, true), dex: id, name: nick || kind, species: kind, level, hp, max });
     }
     return { team, battle: (iwram[IN_BATTLE] & 2) !== 0, trainer: readTrainer(wram, iwram) };
   };

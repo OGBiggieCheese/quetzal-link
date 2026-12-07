@@ -4,6 +4,7 @@ import { AudioOut } from './media.js';
 import { initInput } from './input.js';
 import { HostRoom, GuestRoom } from './room.js';
 import * as store from './store.js';
+import { createFaces } from './faces.js';
 import { loadEmotes, isEmote, emoteNames, emoteImage, remember, withEmotes } from './emotes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -359,6 +360,14 @@ function showSummary(done) {
   $('summary').showModal();
 }
 
+// La cara sale de la ROM de este dispositivo. Sin ROM, la tarjeta va sin ella.
+let faces = null; // { hash, get }
+function faceOf(mon) {
+  if (!rom || !mon.dex) return null;
+  if (faces?.hash !== rom.hash) faces = { hash: rom.hash, get: createFaces(rom.bytes) };
+  return faces.get(mon.dex);
+}
+
 function drawTeams() {
   drawCaptions();
   drawTrainer();
@@ -371,7 +380,11 @@ function drawTeams() {
     const info = Object.assign(document.createElement('span'), { textContent: `Nv ${mon.level} · ${mon.hp}/${mon.max}` });
     const bar = document.createElement('meter');
     Object.assign(bar, { min: 0, max: mon.max, low: mon.max * 0.2, high: mon.max * 0.5, optimum: mon.max, value: mon.hp });
-    item.append(name, info, bar);
+    const text = document.createElement('div');
+    text.append(name, info, bar);
+    const face = faceOf(mon);
+    if (face) item.append(Object.assign(new Image(), { src: face, alt: mon.species, className: 'face' }));
+    item.append(text);
     return item;
   }));
 }
@@ -387,7 +400,7 @@ function showTeams(next) {
 
 function alertBattle(seat) {
   const toast = $('battle');
-  toast.textContent = `⚔ ${names[seat]} está en combate · tocar para ver`;
+  toast.textContent = `⚔ ${names[seat]} en combate · ver`;
   toast.hidden = false;
   toast.onclick = () => { watch(seat); toast.hidden = true; };
   clearTimeout(toast.timer);
