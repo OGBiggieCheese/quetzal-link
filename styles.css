@@ -16,6 +16,50 @@ button:disabled { opacity: .5; cursor: default; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .hint { color: #9aa1ad; font-size: .85rem; }
 #lobby-code { letter-spacing: .2em; color: #6fd3b2; }
+
+/* Portada: negra y de contorno, como los controles del juego. */
+body:has(#home:not([hidden])) { background: #000; color: #fff; }
+#home { display: flex; flex-direction: column; max-width: 420px; min-height: 100vh; min-height: 100dvh; padding: 20px 22px calc(12px + env(safe-area-inset-bottom)); position: relative; }
+#home input, #home select, #home button { background: transparent; color: #fff; border: 2px solid #ffffffa6; border-radius: 10px; }
+#home select option { background: #000; }
+#home button:not(:disabled):active { background: #ffffff4d; }
+#home :focus-visible, .file:focus-within b, .modes input:focus-visible + span { outline: 2px solid #6fd3b2; outline-offset: 3px; }
+#home input[type="file"], #home input[type="radio"] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.top h1 { margin: 0; font-size: .95rem; font-weight: 400; letter-spacing: .35em; line-height: 36px; }
+
+/* El menú ≡ queda arriba a la derecha y se abre en el sitio. */
+.more summary { position: absolute; top: 20px; right: 22px; width: 52px; height: 36px; display: grid; place-items: center; list-style: none; border: 2px solid #ffffffa6; border-radius: 10px; font-size: 1.3rem; cursor: pointer; }
+.more summary::-webkit-details-marker { display: none; }
+.more[open] { margin-top: 14px; padding: 4px 14px; border: 1px solid #333; border-radius: 12px; }
+.more h2 { margin: 12px 0 8px; font-size: .9rem; }
+.more .row { margin-bottom: 8px; }
+.more select { min-width: 0; }
+
+.play { display: flex; flex-direction: column; align-items: center; margin: auto 0; padding: 24px 0; }
+.play > label { color: #aaa; font-size: .9rem; margin: 0 0 10px; }
+/* Seis casillas dibujadas detrás de un único campo de texto. */
+#home #code { width: 276px; height: 56px; border: 0; border-radius: 0; padding: 0 0 0 calc(19px - .5ch); font: 24px ui-monospace, Consolas, monospace; letter-spacing: calc(44px - 1ch); text-transform: uppercase; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='258' height='56' fill='none' stroke='%23a6a6a6' stroke-width='2'%3E%3Crect x='1' y='1' width='36' height='54' rx='9'/%3E%3Crect x='45' y='1' width='36' height='54' rx='9'/%3E%3Crect x='89' y='1' width='36' height='54' rx='9'/%3E%3Crect x='133' y='1' width='36' height='54' rx='9'/%3E%3Crect x='177' y='1' width='36' height='54' rx='9'/%3E%3Crect x='221' y='1' width='36' height='54' rx='9'/%3E%3C/svg%3E") 0 0 / 258px 56px no-repeat; }
+.pair { display: flex; gap: 44px; margin: 36px 0 8px; align-items: flex-start; }
+#home .pair button { display: grid; justify-items: center; gap: 8px; width: 100px; padding: 0; border: 0; background: none; font-size: .9rem; }
+#home .pair button:last-child { margin-top: 30px; }
+.pair b { display: grid; place-items: center; width: 88px; height: 88px; border: 2px solid #ffffffa6; border-radius: 50%; font-size: 1.6rem; font-weight: 400; }
+.pair button:first-child b { border-color: #fff; }
+#home .pair button:not(:disabled):active { background: none; }
+.pair button:not(:disabled):active b { background: #ffffff4d; }
+#home #reopen { margin-top: 12px; font-size: .85rem; }
+.modes { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
+.modes label { margin: 0; cursor: pointer; }
+.modes span { display: block; padding: 4px 14px; border: 1px solid #333; border-radius: 20px; color: #888; font-size: .85rem; }
+.modes input:checked + span { border-color: #fff; color: #fff; }
+.modes p { flex-basis: 100%; margin: 0; text-align: center; color: #888; font-size: .78rem; }
+.modes:has([value="inputs"]:checked) .for-video, .modes:has([value="video"]:checked) .for-inputs { display: none; }
+
+.item { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 0; padding: 12px 0; min-height: 52px; border-top: 1px solid #333; cursor: pointer; }
+.item b { font-weight: 400; }
+.item span { color: #888; font-size: .85rem; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.item.ok span { color: #6fd3b2; }
+#home .item input:not([type="file"]) { flex: 1; min-width: 0; border: 0; border-radius: 0; padding: 0; text-align: right; }
+
 #status { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); margin: 0; width: max-content; max-width: 92vw; background: #3b2f12; border: 1px solid #8a6d1f; border-radius: 8px; padding: 8px 14px; z-index: 5; }
 
 #game { max-width: none; padding: 8px; }
@@ -30,6 +74,16 @@ figure { margin: 0; text-align: center; }
 /* Mensajes que cruzan la pantalla, como en los programas japoneses. */
 #danmaku { position: absolute; top: 0; left: 0; right: 0; aspect-ratio: 3 / 2; overflow: hidden; pointer-events: none; }
 #danmaku span { position: absolute; left: 0; white-space: nowrap; font-weight: 800; font-size: clamp(15px, 3.4vmin, 28px); line-height: 1.3; text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000; will-change: transform; }
+#danmaku span.reaction { font-size: clamp(30px, 8vmin, 60px); line-height: 1.1; text-align: center; }
+#danmaku small { display: block; font-size: 12px; line-height: 1; }
+#reactions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 8px; }
+#reactions button { font-size: 1.3rem; padding: 4px 10px; }
+#reactions #more-emotes { font-size: .85rem; }
+#emotes { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 4px; flex-basis: 100%; max-width: 520px; max-height: 180px; overflow: auto; overscroll-behavior: contain; font-size: .85rem; }
+#reactions #emotes button { display: grid; place-items: center; height: 40px; padding: 2px; }
+#emotes .emote { height: 32px; max-width: 100%; object-fit: contain; }
+#chat-log .emote { height: 28px; vertical-align: middle; }
+#danmaku .emote { display: inline-block; height: 1.7em; vertical-align: middle; }
 canvas { display: block; background: #000; image-rendering: pixelated; aspect-ratio: 3 / 2; border-radius: 4px; }
 #main-canvas { width: min(96vw, 720px, 105vh); }
 #thumbs { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -41,7 +95,7 @@ figcaption { font-size: .8rem; color: #9aa1ad; }
 #chat-input { flex: 1; min-width: 0; }
 .keys { text-align: center; }
 #side { display: contents; }
-#edge { display: none; }
+#edge, #adjust, #controls-panel { display: none; }
 #team { display: flex; flex-basis: 100%; flex-wrap: wrap; justify-content: center; gap: 6px; list-style: none; padding: 0; margin: 0; }
 #team li { display: grid; background: #20232a; border-radius: 8px; padding: 5px 8px; min-width: 104px; font-size: .78rem; }
 #team span { color: #9aa1ad; }
@@ -66,7 +120,13 @@ figcaption { font-size: .8rem; color: #9aa1ad; }
   #touch [data-key="l"], #touch [data-key="r"] { width: 84px; min-height: 40px; }
   #touch [data-key="l"] { border-radius: 10px 26px 26px 8px; }
   #touch [data-key="r"] { border-radius: 26px 10px 8px 26px; }
-  #touch #menu { min-width: 0; min-height: 0; width: 44px; height: 36px; padding: 0; font-size: 1.3rem; line-height: 1; }
+  #touch #menu, #touch #react { min-width: 0; min-height: 0; width: 44px; height: 36px; padding: 0; font-size: 1.3rem; line-height: 1; }
+  .middle { display: flex; gap: 8px; }
+  /* En móvil las reacciones salen al tocar ☺. */
+  #reactions { display: none; position: fixed; z-index: 8; left: 50%; transform: translateX(-50%); width: min(360px, 96vw); margin: 0; padding: 6px; background: #1b1e24f2; border: 1px solid #434956; border-radius: 12px; }
+  #reactions.open { display: flex; }
+  #reactions button { padding: 4px 8px; }
+  #reactions #more-emotes { display: none; }
   .dpad { grid-area: dpad; align-self: end; display: grid; grid-template-columns: repeat(3, 46px); grid-auto-rows: 46px; }
   #touch .dpad button { min-width: 0; min-height: 0; border-radius: 10px; }
   #touch .dpad [data-key*=" "] { border-color: transparent; background: none; box-shadow: none; }
@@ -74,6 +134,15 @@ figcaption { font-size: .8rem; color: #9aa1ad; }
   #touch .system button { min-width: 48px; min-height: 24px; padding: 2px 6px; border-radius: 12px; font-size: .55rem; }
   .actions { grid-area: act; justify-self: end; display: flex; gap: 12px; }
   .actions button { width: 58px; height: 58px; border-radius: 50%; }
+
+  /* Tamaño y transparencia elegidos en cada móvil. */
+  .dpad, .actions, .system, .middle, #touch [data-key="l"], #touch [data-key="r"] { zoom: var(--ctrl-scale, 1); }
+  #touch button { opacity: var(--ctrl-opacity, 1); }
+  #game header #adjust { display: inline-block; }
+  #controls-panel:not([hidden]) { display: block; position: fixed; z-index: 8; top: 48px; left: 50%; transform: translateX(-50%); width: min(280px, 88vw); padding: 8px 12px; background: #1b1e24f2; border: 1px solid #434956; border-radius: 12px; }
+  #controls-panel label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  #controls-panel input { flex: 1; max-width: 170px; padding: 0; }
+  #controls-panel .row { justify-content: space-between; }
 
   /* La barra se guarda detrás de ≡ para dejar sitio al juego. */
   #game header { display: none; }
@@ -89,19 +158,23 @@ figcaption { font-size: .8rem; color: #9aa1ad; }
 @media (pointer: coarse) and (orientation: portrait) {
   #game { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; padding: 0 0 8px; }
   #game:has(#side.open) header { left: 0; padding: 8px; }
-  #stage { margin: 0; gap: 6px; }
+  /* Con controles grandes se desplaza el equipo; los botones no se cortan. */
+  #game { height: 100vh; height: 100dvh; }
+  #stage { flex: 1 1 0; min-height: 0; overflow-y: auto; align-content: flex-start; margin: 0; gap: 6px; }
+  #touch { flex: none; }
   #main-canvas { width: min(100vw, 720px); border-radius: 0; }
   #thumbs canvas { width: 84px; }
   #team li { padding: 2px 8px; line-height: 1.25; }
   #team meter { height: 6px; }
   #touch { grid-template-areas: "sh sh sh" "dpad . sys" "dpad . act"; margin: auto 10px 0; padding: 10px 0 env(safe-area-inset-bottom); }
   .shoulders { grid-area: sh; display: flex; justify-content: space-between; align-items: center; }
+  #reactions { bottom: calc(215px * var(--ctrl-scale, 1)); }
 }
 
 /* Móvil en horizontal: juego centrado y sin nada encima, controles a los lados. */
 @media (pointer: coarse) and (orientation: landscape) {
   #game { padding: 0; }
-  #game:has(#side.open) header { width: calc(220px + env(safe-area-inset-right)); height: 140px; padding: 6px calc(6px + env(safe-area-inset-right)) 0 6px; }
+  #game:has(#side.open) header { width: calc(220px + env(safe-area-inset-right)); height: 172px; padding: 6px calc(6px + env(safe-area-inset-right)) 0 6px; }
   #stats { flex-basis: 100%; }
   #stage { margin: 0; align-items: center; min-height: 100vh; min-height: 100dvh; }
   /* El juego usa todo el alto; los botones van transparentes por encima. */
@@ -113,9 +186,10 @@ figcaption { font-size: .8rem; color: #9aa1ad; }
   .shoulders { display: contents; }
   [data-key="l"] { grid-area: l; justify-self: start; }
   [data-key="r"] { grid-area: r; justify-self: end; }
-  #menu { grid-area: m; justify-self: center; align-self: start; }
+  .middle { grid-area: m; justify-self: center; align-self: start; }
+  #reactions { top: 50px; }
 
-  #side { display: flex; flex-direction: column; gap: 10px; position: fixed; z-index: 7; top: 0; bottom: 0; right: 0; width: calc(220px + env(safe-area-inset-right)); padding: 144px calc(8px + env(safe-area-inset-right)) 8px 8px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; background: #1b1e24f2; border-left: 1px solid #434956; transform: translateX(100%); visibility: hidden; transition: transform .2s, visibility .2s; }
+  #side { display: flex; flex-direction: column; gap: 10px; position: fixed; z-index: 7; top: 0; bottom: 0; right: 0; width: calc(220px + env(safe-area-inset-right)); padding: 176px calc(8px + env(safe-area-inset-right)) 8px 8px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; background: #1b1e24f2; border-left: 1px solid #434956; transform: translateX(100%); visibility: hidden; transition: transform .2s, visibility .2s; }
   #side.open { transform: none; visibility: visible; }
   #thumbs { flex-direction: column; flex-wrap: nowrap; align-items: center; }
   #thumbs canvas { width: 180px; }

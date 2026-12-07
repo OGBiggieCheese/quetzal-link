@@ -6,49 +6,83 @@
 <meta name="referrer" content="no-referrer">
 <title>Quetzal Link</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 </head>
 <body>
 <main id="home">
-  <h1>Quetzal Link</h1>
-  <label>Tu nombre <input id="name" maxlength="16" autocomplete="nickname"></label>
+  <header class="top"><h1>QUETZAL</h1></header>
 
-  <section>
-    <h2>Tus archivos</h2>
-    <label>ROM (.gba) <input type="file" id="rom-file" accept=".gba"></label>
-    <p id="rom-info" class="hint"></p>
-    <label>Importar partida (.sav) <input type="file" id="save-file" accept=".sav,.srm"></label>
-    <p id="save-info" class="hint"></p>
+  <details class="more">
+    <summary aria-label="Menú">≡</summary>
+    <h2>Copias de seguridad</h2>
     <div class="row">
       <button id="save-export" type="button">Descargar mi partida</button>
       <button id="save-pc" type="button">Traer copia del PC</button>
-      <select id="save-history"></select>
-      <button id="save-restore" type="button">Recuperar</button>
     </div>
-  </section>
-
-  <section>
-    <h2>Crear sala</h2>
-    <label class="radio"><input type="radio" name="mode" value="inputs" checked>
-      <span><b>Modo A · todos emulan.</b> Todos necesitan la misma ROM. Gasta pocos datos.</span></label>
-    <label class="radio"><input type="radio" name="mode" value="video">
-      <span><b>Modo B · emulas tú.</b> Los demás solo reciben vídeo. Para móviles flojos.</span></label>
-    <button id="create" type="button">Crear sala</button>
-  </section>
-
-  <section>
-    <h2>Unirse</h2>
     <div class="row">
-      <input id="code" maxlength="6" placeholder="Código" autocapitalize="characters" autocomplete="off">
-      <button id="join" type="button">Entrar</button>
+      <select id="save-history" aria-label="Versiones anteriores"></select>
+      <button id="save-restore" type="button">Recuperar versión</button>
     </div>
-    <p class="hint">En el modo B no necesitas la ROM, solo tu partida.</p>
-  </section>
-  <p><a href="bench.html">Probar el rendimiento de este dispositivo</a></p>
+    <div id="friends-box" hidden>
+      <h2>Partidas de tus amigos</h2>
+      <div class="row">
+        <select id="friend-save" aria-label="Partida de un amigo"></select>
+        <button id="friend-download" type="button">Descargar</button>
+      </div>
+      <p class="hint">Se guardan cuando eres anfitrión. Envíale el archivo a su dueño para que lo importe.</p>
+    </div>
+    <div id="install-box" hidden>
+      <h2>Instalar como app</h2>
+      <button id="install" type="button" hidden>Instalar</button>
+      <p id="install-hint" class="hint"></p>
+    </div>
+    <p class="hint">Tu juego y tu partida se quedan en este dispositivo.</p>
+    <p><a href="bench.html">Probar el rendimiento de este dispositivo</a></p>
+  </details>
+
+  <div class="play">
+    <label for="code">Código de sala</label>
+    <input id="code" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false">
+    <div class="pair">
+      <button id="join" type="button"><b aria-hidden="true">A</b>Entrar</button>
+      <button id="create" type="button"><b aria-hidden="true">B</b>Crear sala</button>
+    </div>
+    <button id="reopen" type="button" hidden></button>
+    <div class="modes">
+      <label><input type="radio" name="mode" value="inputs" checked><span>Todos emulan</span></label>
+      <label><input type="radio" name="mode" value="video"><span>Emulas tú</span></label>
+      <p class="for-inputs">Pocos datos. Todos necesitan el mismo juego.</p>
+      <p class="for-video">Para móviles flojos. Los demás solo necesitan su partida.</p>
+    </div>
+  </div>
+
+  <div class="rows">
+    <label class="item"><b>Nombre</b>
+      <input id="name" maxlength="16" autocomplete="nickname" placeholder="Escríbelo aquí">
+    </label>
+    <label class="item file">
+      <input type="file" id="rom-file" accept=".gba">
+      <b>Juego</b><span id="rom-info"></span>
+    </label>
+    <label class="item file">
+      <input type="file" id="save-file" accept=".sav,.srm">
+      <b>Partida</b><span id="save-info"></span>
+    </label>
+  </div>
 </main>
 
 <main id="lobby" hidden>
   <h1>Sala <span id="lobby-code"></span></h1>
-  <button id="copy" type="button">Copiar enlace de invitación</button>
+  <div class="row">
+    <button id="share" type="button">Compartir sala</button>
+    <button id="copy" type="button">Copiar enlace de invitación</button>
+  </div>
   <p id="lobby-mode" class="hint"></p>
   <ol id="lobby-players"></ol>
   <button id="start" type="button">Empezar</button>
@@ -61,6 +95,8 @@
     <span class="grow"></span>
     <button id="toggle-panel" type="button">Cable y chat</button>
     <button id="mute" type="button">Sonido: sí</button>
+    <button id="adjust" type="button">Controles</button>
+    <button id="share-game" type="button">Compartir sala</button>
     <button id="fullscreen" type="button">Pantalla completa</button>
     <select id="speed" title="Velocidad de la sala">
       <option value="1">x1</option>
@@ -91,6 +127,17 @@
   <button id="edge" type="button" aria-label="Pantallas de tus amigos" aria-controls="side" aria-expanded="false"><span></span></button>
   <button id="battle" type="button" hidden></button>
 
+  <div id="reactions" aria-label="Reacciones rápidas"></div>
+
+  <div id="controls-panel" hidden>
+    <label>Tamaño <input type="range" id="ctrl-size" min="80" max="130" step="5"></label>
+    <label>Opacidad <input type="range" id="ctrl-opacity" min="20" max="100" step="5"></label>
+    <div class="row">
+      <button id="ctrl-reset" type="button">Restablecer</button>
+      <button id="ctrl-done" type="button">Listo</button>
+    </div>
+  </div>
+
   <aside id="panel" hidden>
     <h2>Cable</h2>
     <p class="hint">Antes de cambiarlo, salid del multijugador dentro del juego.</p>
@@ -105,7 +152,7 @@
   </aside>
 
   <div id="touch">
-    <div class="shoulders"><button data-key="l">L</button><button id="menu" type="button" aria-label="Menú">≡</button><button data-key="r">R</button></div>
+    <div class="shoulders"><button data-key="l">L</button><span class="middle"><button id="menu" type="button" aria-label="Menú">≡</button><button id="react" type="button" aria-label="Reacciones" aria-controls="reactions">☺</button></span><button data-key="r">R</button></div>
     <div class="dpad">
       <button data-key="up left"></button><button data-key="up">▲</button><button data-key="up right"></button>
       <button data-key="left">◀</button><span></span><button data-key="right">▶</button>
@@ -114,7 +161,7 @@
     <div class="actions"><button data-key="b">B</button><button data-key="a">A</button></div>
     <div class="system"><button data-key="select">SELECT</button><button data-key="start">START</button></div>
   </div>
-  <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando. T = escribir en el chat.</p>
+  <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando. T = escribir en el chat, 1 a 6 = reacciones.</p>
 </main>
 
 <p id="status" role="status" hidden></p>

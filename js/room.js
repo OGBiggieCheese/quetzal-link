@@ -23,7 +23,8 @@ const SAVE_EVERY_MS = 1500;
 const HISTORY = 18000;       // fotogramas que se pueden reenviar (5 minutos)
 const PER_PACKET = 100;
 const LOAD_TIMEOUT_MS = 60000;
-const SILENCE_MS = 8000;     // modo B: sin noticias, se libera la plaza
+const SILENCE_MS = 8000;     // sin noticias: el invitado reconecta (en B, además se libera su plaza)
+const RETRIES = 200;         // unos 15 minutos: da tiempo a que el anfitrión reabra
 const THUMB_EVERY = 8;
 
 const randomCode = () =>
@@ -42,7 +43,11 @@ function openPeer(id) {
     const peer = id ? new window.Peer(id) : new window.Peer();
     const timer = setTimeout(() => reject(new Error('El servidor de salas no responde')), 12000);
     peer.on('open', () => { clearTimeout(timer); resolve(peer); });
-    peer.on('error', (err) => { clearTimeout(timer); reject(err); });
+    peer.on('error', (err) => {
+      clearTimeout(timer);
+      if (!peer.open) peer.destroy();
+      reject(err);
+    });
   });
 }
 
@@ -52,7 +57,7 @@ const send = (conn, message) => {
 
 // Base común: estado visible de la sala y guardado de la partida propia.
 class Room {
-  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, teams }
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams }
   constructor({ ui, name, save }) {
     this.ui = ui;
     this.name = cleanName(name);
@@ -120,6 +125,7 @@ export class HostRoom extends Room {
     this.mode = options.mode;
     this.rom = options.rom;
     this.romHash = options.romHash;
+    this.reopen = options.reopen || null; // código de una sala anterior
     this.guests = [];
     this.keys = [0, 0, 0, 0];
     this.queues = [[], [], [], []];
@@ -136,8 +142,19 @@ export class HostRoom extends Room {
   }
 
   async open() {
-    this.code = randomCode();
-    this.peer = await openPeer(PREFIX + this.code);
+    this.code = this.reopen || randomCode();
+    // Tras un cierre brusco, el servidor tarda un poco en liberar el código.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        this.peer = await openPeer(PREFIX + this.code);
+        break;
+      } catch (err) {
+        if (!this.reopen || err.type !== 'unavailable-id' || attempt >= 30) throw err;
+        this.ui.status('Esperando a que se libere el código…');
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+    }
+    this.ui.status('');
     this.peer.on('connection', (conn) => {
       let link = null;
       conn.on('open', () => {
@@ -238,11 +255,15 @@ export class HostRoom extends Room {
       this.reject(conn, 'Necesitas exactamente la misma ROM que el anfitrión');
       return;
     }
+    if (this.started && this.mode === 'inputs') {
+      this.onResume(conn, message, link);
+      return;
+    }
     if (this.started) {
       // En el modo vídeo se puede volver a entrar: la consola sigue encendida.
-      const old = this.mode === 'video' && this.guests.find((g) => g.gone && g.name === name);
+      const old = this.guests.find((g) => g.gone && g.name === name);
       if (!old) {
-        send(conn, { t: 'error', message: 'La partida ya empezó', retry: this.mode === 'video' });
+        send(conn, { t: 'error', message: 'La partida ya empezó', retry: true });
         setTimeout(() => conn.close(), 500);
         return;
       }
@@ -261,8 +282,33 @@ export class HostRoom extends Room {
       return;
     }
     const seat = this.guests.length + 1;
-    this.guests.push({ conn, link, name, save, seat, view: seat, ready: false, gone: false, ack: 0, keyId: 0, seenAt: 0 });
+    this.guests.push({ conn, link, name, save, seat, token: message.token, view: seat, ready: false, gone: false, ack: 0, keyId: 0, seenAt: 0 });
     this.publishLobby();
+  }
+
+  // Modo A: el invitado que perdió la conexión conserva sus consolas. Dice por
+  // qué fotograma iba y se le reenvía el resto desde el historial.
+  onResume(conn, message, link) {
+    const guest = this.guests.find((g) => g.token && g.token === message.token);
+    const have = message.have;
+    if (!guest || !Number.isInteger(have) || have < 0 || have > this.frames) {
+      this.reject(conn, 'La partida ya empezó. En el modo A solo se puede volver sin cerrar ni recargar la página.');
+      return;
+    }
+    if (this.frames - have >= HISTORY - PER_PACKET) {
+      this.reject(conn, 'Estuviste demasiado tiempo fuera. Guardad y cread una sala nueva.');
+      return;
+    }
+    // Puede volver antes de que aquí se note que la conexión vieja había caído.
+    const old = guest.conn;
+    Object.assign(guest, { conn, link, gone: false, ready: true, ack: have, keyId: 0, seenAt: performance.now() });
+    if (old !== conn) old.close();
+    this.queues[guest.seat] = [];
+    this.keys[guest.seat] = 0;
+    send(conn, { t: 'resume', groups: this.groups });
+    this.teamsSent = '';
+    this.say('Sala', `${guest.name} volvió`);
+    this.runWhenReady();
   }
 
   onLeave(conn) {
@@ -307,6 +353,7 @@ export class HostRoom extends Room {
     this.groups = new Array(count).fill(0);
     this.encoders = Array.from({ length: count }, () => new FrameEncoder());
     this.guests.forEach((g) => { g.ready = this.mode === 'video'; g.seenAt = performance.now(); });
+    for (const g of this.guests) if (g.save && !isBlank(g.save)) this.ui.friendSave(g.name, g.save);
     this.started = true;
     for (const g of this.guests) send(g.conn, this.startMessage(g));
     this.ui.start({ seat: 0, names: this.names, mode: this.mode, groups: this.groups, host: true });
@@ -431,8 +478,24 @@ export class HostRoom extends Room {
     if (this.engine) this.collectSaves(true);
   }
 
+  // El anfitrión emula todas las consolas en los dos modos: de paso guarda una
+  // copia de la partida de cada invitado.
+  copyFriendSaves(now) {
+    for (const g of this.guests) {
+      const save = this.engine.exportSave(g.seat);
+      if (!save || isBlank(save) || sameBytes(save, g.copied || g.save)) continue;
+      if (!now && !sameBytes(save, g.pendingCopy)) {
+        g.pendingCopy = save;
+        continue;
+      }
+      g.copied = save;
+      this.ui.friendSave(g.name, save);
+    }
+  }
+
   collectSaves(now = false) {
     this.keepSave(this.engine.exportSave(0), now);
+    this.copyFriendSaves(now);
     if (this.mode !== 'video') return;
     for (const g of this.guests) {
       if (g.gone) continue;
@@ -514,6 +577,9 @@ export class GuestRoom extends Room {
     this.rom = options.rom;
     this.romHash = options.romHash;
     this.ping = null;
+    // Identifica a esta página al volver a la sala.
+    this.token = randomCode() + randomCode();
+    this.heardAt = 0;
     this.resetStream();
   }
 
@@ -540,7 +606,24 @@ export class GuestRoom extends Room {
   async open() {
     this.peer = await openPeer();
     await this.connect();
-    this.pinger = setInterval(() => send(this.conn, { t: 'ping', at: performance.now() }), 2000);
+    this.heardAt = performance.now();
+    this.pinger = setInterval(() => {
+      send(this.conn, { t: 'ping', at: performance.now() });
+      // Una conexión puede morir sin avisar (cambio de wifi a datos).
+      if (performance.now() - this.heardAt > SILENCE_MS && !this.reconnecting && !this.closed && this.canResume()) {
+        this.reconnect();
+      }
+    }, 2000);
+  }
+
+  // El anfitrión reabrió la sala: se espera otra vez en la antesala.
+  backToLobby() {
+    this.stopTicker?.();
+    this.stopTicker = null;
+    this.engine = null;
+    this.started = false;
+    this.frames = this.statsFrames = 0;
+    this.resetStream();
   }
 
   async connect() {
@@ -568,21 +651,28 @@ export class GuestRoom extends Room {
       name: this.name,
       romHash: this.romHash,
       save: this.mySave ? this.mySave.slice().buffer : null,
+      token: this.token,
+      have: this.engine?.count ? this.received : null,
     });
   }
 
   onClose() {
     if (this.closed) return;
-    if (this.started && this.mode === 'video') this.reconnect();
+    if (this.canResume()) this.reconnect();
     else this.ui.status('Se perdió la conexión con el anfitrión');
+  }
+
+  canResume() {
+    return !this.started || this.mode === 'video' || Boolean(this.engine?.count);
   }
 
   async reconnect() {
     if (this.reconnecting) return;
     this.reconnecting = true;
     this.resumed = false;
-    for (let attempt = 0; attempt < 20 && !this.closed && !this.resumed; attempt++) {
-      this.ui.status('Reconectando…');
+    this.flush(); // si la sala se reabre, se entra con la partida al día
+    for (let attempt = 0; attempt < RETRIES && !this.closed && !this.resumed; attempt++) {
+      this.ui.status('Reconectando… Si el anfitrión cerró, espera a que reabra la sala.');
       await new Promise((resolve) => setTimeout(resolve, 3000));
       if (this.resumed) break;
       try {
@@ -595,16 +685,27 @@ export class GuestRoom extends Room {
       } catch (_) { /* se reintenta */ }
     }
     this.reconnecting = false;
+    this.heardAt = performance.now();
     if (!this.resumed && !this.closed) this.ui.status('No se pudo volver a la sala');
   }
 
   onMessage(message) {
     if (!message || typeof message !== 'object') return;
+    this.heardAt = performance.now();
     switch (message.t) {
+      case 'resume':
+        this.resumed = true;
+        this.groups = message.groups;
+        this.ui.cable(this.groups);
+        this.ui.status('');
+        break;
       case 'bin':
         this.onPacket(toBytes(message.d));
         break;
       case 'lobby':
+        if (this.started) this.backToLobby();
+        if (this.reconnecting) this.ui.status('');
+        this.resumed = true;
         this.mode = message.mode;
         this.names = message.names;
         this.ui.lobby({ ...message, code: this.code, host: false });
@@ -651,6 +752,7 @@ export class GuestRoom extends Room {
   }
 
   onPacket(bytes) {
+    this.heardAt = performance.now();
     if (bytes[0] === net.FRAMES) {
       const data = net.unpackFrames(bytes);
       if (!data) return;
@@ -690,7 +792,7 @@ export class GuestRoom extends Room {
       send(this.conn, { t: 'ready' });
       this.ui.status('');
     }
-    this.last = this.statsAt = performance.now();
+    this.last = this.statsAt = this.heardAt = performance.now();
     if (!this.stopTicker) this.stopTicker = startTicker(() => this.tick());
   }
 
