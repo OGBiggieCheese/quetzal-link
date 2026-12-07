@@ -64,7 +64,7 @@ const send = (conn, message) => {
 
 // Base común: estado visible de la sala y guardado de la partida propia.
 class Room {
-  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending }
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings }
   constructor({ ui, name, save }) {
     this.ui = ui;
     this.name = cleanName(name);
@@ -184,6 +184,15 @@ export class HostRoom extends Room {
     });
     this.peer.on('disconnected', () => { if (!this.closed) this.peer.reconnect(); });
     this.publishLobby();
+    this.pingBoard = setInterval(() => this.publishPings(), 2000);
+  }
+
+  // Cada invitado mide su ping contra el anfitrión y aquí se reparte la tabla,
+  // por asiento (el anfitrión no tiene; -1 es sin conexión).
+  publishPings() {
+    const pings = [null, ...this.guests.map((g) => (g.gone ? -1 : g.ping ?? null))];
+    this.broadcast({ t: 'pings', pings });
+    this.ui.pings(pings);
   }
 
   find(conn) {
@@ -252,6 +261,7 @@ export class HostRoom extends Room {
         guest.view = message.seat | 0;
         break;
       case 'ping':
+        if (Number.isFinite(message.rtt)) guest.ping = message.rtt;
         send(conn, { t: 'pong', at: message.at });
         break;
       case 'chat':
@@ -680,6 +690,7 @@ export class HostRoom extends Room {
   close() {
     clearTimeout(this.loadTimer);
     clearInterval(this.sweeper);
+    clearInterval(this.pingBoard);
     super.close();
   }
 }
@@ -723,7 +734,7 @@ export class GuestRoom extends Room {
     await this.connect();
     this.heardAt = performance.now();
     this.pinger = setInterval(() => {
-      send(this.conn, { t: 'ping', at: performance.now() });
+      send(this.conn, { t: 'ping', at: performance.now(), rtt: this.ping });
       // Una conexión puede morir sin avisar (cambio de wifi a datos).
       if (performance.now() - this.heardAt > (this.incoming ? ROM_SILENCE_MS : SILENCE_MS) && !this.reconnecting && !this.closed && this.canResume()) {
         this.reconnect();
@@ -909,6 +920,9 @@ export class GuestRoom extends Room {
         break;
       case 'pong':
         this.ping = Math.round(performance.now() - message.at);
+        break;
+      case 'pings':
+        this.ui.pings(message.pings);
         break;
       case 'error':
         if (message.retry && this.reconnecting) break;

@@ -21,6 +21,7 @@ export class AudioOut {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.volume = 1; // 0 a 1
     this.ring = [new Float32Array(CAPACITY), new Float32Array(CAPACITY)];
     this.write = 0;
     this.read = 0;
@@ -34,9 +35,18 @@ export class AudioOut {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
       this.node = this.ctx.createScriptProcessor(1024, 0, 2);
       this.node.onaudioprocess = (e) => this.fill(e.outputBuffer);
-      this.node.connect(this.ctx.destination);
+      this.gain = this.ctx.createGain();
+      this.node.connect(this.gain);
+      this.gain.connect(this.ctx.destination);
+      this.setVolume(this.volume);
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
+  }
+
+  // Al cuadrado: la barra se nota pareja al oído.
+  setVolume(volume) {
+    this.volume = volume;
+    if (this.gain) this.gain.gain.value = volume * volume;
   }
 
   play(pcm, rate, channels = 2) {
