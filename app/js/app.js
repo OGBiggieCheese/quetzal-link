@@ -147,6 +147,43 @@ function paint() {
 }
 requestAnimationFrame(paint);
 
+// ---- Cajón de amigos (móvil en horizontal) ----
+
+function openDrawer(open) {
+  $('side').classList.toggle('open', open);
+  $('edge').setAttribute('aria-expanded', open);
+}
+
+const drawerOpen = () => $('side').classList.contains('open');
+
+// Deslizar hacia la izquierda desde el borde abre; hacia la derecha cierra.
+// Tocar la pestaña también sirve, por si el sistema se queda con el gesto.
+function swipe(element, onTap) {
+  let from = null;
+  element.addEventListener('pointerdown', (e) => {
+    from = { x: e.clientX, y: e.clientY };
+  });
+  element.addEventListener('pointerup', (e) => {
+    if (!from) return;
+    const dx = e.clientX - from.x;
+    const dy = e.clientY - from.y;
+    from = null;
+    if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy)) openDrawer(dx < 0);
+    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) onTap?.();
+  });
+  element.addEventListener('pointercancel', () => { from = null; });
+}
+
+swipe($('edge'), () => openDrawer(!drawerOpen()));
+swipe($('side'));
+// El gesto termina fuera de la franja: que el final le llegue igualmente.
+$('edge').addEventListener('pointerdown', (e) => e.currentTarget.setPointerCapture(e.pointerId));
+$('edge').onclick = (e) => { if (!e.detail) openDrawer(!drawerOpen()); }; // teclado
+document.addEventListener('pointerdown', (e) => {
+  if (drawerOpen() && !e.target.closest('#side, #edge, #menu, #battle, #game header')) openDrawer(false);
+});
+$('menu').onclick = () => openDrawer(!drawerOpen());
+
 // ---- Equipos y combates ----
 
 function drawTeams() {
@@ -371,6 +408,7 @@ $('copy').onclick = async () => {
   }
 };
 $('toggle-panel').onclick = () => {
+  openDrawer(false); // en móvil, que el menú no tape el panel
   $('panel').hidden = !$('panel').hidden;
   $('toggle-panel').textContent = 'Cable y chat';
 };

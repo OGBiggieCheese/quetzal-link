@@ -3,3 +3,4 @@ partidas/
 *.sav
 *.gba
 build.log
+.claude/
