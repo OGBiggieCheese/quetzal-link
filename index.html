@@ -7,7 +7,7 @@
 <title>Quetzal Link</title>
 <link rel="stylesheet" href="styles.css">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
@@ -16,7 +16,7 @@
 </head>
 <body>
 <main id="home">
-  <header class="top"><h1>QUETZAL</h1></header>
+  <header class="top"><img src="icons/logo.svg" alt="" width="40" height="34"><h1>QUETZAL</h1></header>
 
   <details class="more">
     <summary aria-label="Menú">≡</summary>
@@ -79,15 +79,20 @@
 </main>
 
 <main id="lobby" hidden>
-  <h1>Sala <span id="lobby-code"></span></h1>
-  <div class="row">
-    <button id="share" type="button">Compartir sala</button>
-    <button id="copy" type="button">Copiar enlace de invitación</button>
+  <header class="top"><img src="icons/logo.svg" alt="" width="40" height="34"><h1>QUETZAL</h1></header>
+  <div class="play">
+    <p>Código de sala</p>
+    <span id="lobby-code"></span>
+    <div class="row">
+      <button id="share" type="button">Compartir sala</button>
+      <button id="copy" type="button">Copiar enlace</button>
+    </div>
   </div>
   <p id="lobby-mode" class="hint"></p>
   <ol id="lobby-players"></ol>
-  <button id="start" type="button">Empezar</button>
-  <p class="hint">Entrad todos antes de empezar.</p>
+  <button id="start" type="button"><b aria-hidden="true">A</b>Empezar</button>
+  <p class="hint before">Que entren todos antes de empezar.</p>
+  <p class="wait">Esperando a que empiece el anfitrión…</p>
 </main>
 
 <main id="game" hidden>
@@ -148,7 +153,7 @@
   <aside id="panel" hidden>
     <button id="panel-close" type="button" aria-label="Cerrar">✕</button>
     <h2>Cable</h2>
-    <p class="hint">Antes de cambiarlo, salid del multijugador dentro del juego.</p>
+    <p class="hint">Antes de cambiarlo, salgan del multijugador dentro del juego.</p>
     <p id="cable-state"></p>
     <div id="cable-buttons" class="row"></div>
     <h2>Chat</h2>
