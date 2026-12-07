@@ -44,6 +44,7 @@ async function refreshFiles() {
     ? `Guardada ${new Date(save.date).toLocaleString('es', { dateStyle: 'short', timeStyle: 'short' })}`
     : 'Nueva (o elegir .sav)';
   $('save-export').disabled = !save;
+  $('save-remove').hidden = !save;
   const old = await store.history();
   $('save-history').replaceChildren(...old.map((entry, i) => new Option(new Date(entry.date).toLocaleString('es'), i)));
   $('save-history').disabled = $('save-restore').disabled = !old.length;
@@ -60,6 +61,7 @@ $('rom-file').onchange = async (e) => {
 
 $('save-file').onchange = async (e) => {
   const file = e.target.files[0];
+  e.target.value = ''; // así se puede volver a elegir el mismo archivo
   if (!file) return;
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.length < 512 || bytes.length > 200000) {
@@ -69,6 +71,13 @@ $('save-file').onchange = async (e) => {
   await store.putSave(bytes);
   await dropSession();
   status('');
+  refreshFiles();
+};
+
+$('save-remove').onclick = async () => {
+  if (!confirm('¿Quitar esta partida y empezar de cero? Podrás recuperarla en el menú ≡.')) return;
+  await store.removeSave();
+  await dropSession();
   refreshFiles();
 };
 

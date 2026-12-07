@@ -95,6 +95,9 @@ button:disabled { opacity: .5; cursor: default; }
 .item b { font-weight: 400; }
 .item span { color: #888; font-size: .85rem; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .item.ok span { color: #6fd3b2; }
+.item #save-remove { margin-left: auto; flex: none; padding: 2px 9px; font-size: .8rem; }
+.item #save-remove:not([hidden]) { margin-left: 0; }
+.item #save-info { margin-left: auto; }
 #home .item input:not([type="file"]) { flex: 1; min-width: 0; border: 0; border-radius: 0; padding: 0; text-align: right; }
 /* El nombre se edita como una fila más: sin recuadro, el foco se ve en el rótulo. */
 #home .item input:not([type="file"]):focus { outline: none; caret-color: #6fd3b2; }
