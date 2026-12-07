@@ -35,6 +35,10 @@ const randomCode = () =>
 
 const toBytes = (data) => (data ? new Uint8Array(data.buffer ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data) : null);
 
+const gzip = async (bytes, Stream = CompressionStream) =>
+  new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new Stream('gzip'))).arrayBuffer());
+const gunzip = (data) => gzip(toBytes(data), DecompressionStream);
+
 const cleanName = (name) => String(name || '').trim().slice(0, 16) || 'Jugador';
 
 function openPeer(id) {
@@ -103,7 +107,12 @@ class Room {
   }
 
   // Un fotograma idéntico en todos los equipos que emulan.
-  step({ keys, speed, cable }) {
+  step({ keys, speed, cable, resync }) {
+    if (resync && this.frames + 1 !== this.skipResync) {
+      const parts = this.engine.snapshot();
+      this.snapshotTaken = { parts, groups: this.engine.groups.slice(), held: this.engine.held };
+      this.engine.restore(parts);
+    }
     if (cable) this.engine.setCable(cable);
     this.engine.runFrame(keys);
     // Al acelerar, el reloj del cartucho sigue avanzando a tiempo real.
@@ -145,6 +154,7 @@ export class HostRoom extends Room {
     this.sequence = 0;
     this.thumbFrame = 0;
     this.pendingAsk = null;
+    this.rejoining = [];        // vuelven tras recargar y esperan la partida
   }
 
   async open() {
@@ -352,7 +362,7 @@ export class HostRoom extends Room {
     const guest = this.guests.find((g) => g.token && g.token === message.token);
     const have = message.have;
     if (!guest || !Number.isInteger(have) || have < 0 || have > this.frames) {
-      this.reject(conn, 'La partida ya empezó. En el modo A solo se puede volver sin cerrar ni recargar la página.');
+      this.onRejoin(conn, message, link);
       return;
     }
     if (this.frames - have >= HISTORY - PER_PACKET) {
@@ -369,6 +379,43 @@ export class HostRoom extends Room {
     this.teamsSent = '';
     this.say('Sala', `${guest.name} volvió`);
     this.runWhenReady();
+  }
+
+  // Modo A tras recargar o cerrar la página: recupera su plaza por el nombre y
+  // recibe la partida tal como está.
+  onRejoin(conn, message, link) {
+    const name = cleanName(message.name);
+    const guest = this.guests.find((g) => g.name === name);
+    const now = performance.now();
+    if (!guest || !this.running) {
+      this.reject(conn, 'La partida ya empezó. Para volver, entra con el mismo nombre que tenías.');
+      return;
+    }
+    if (!guest.gone && now - guest.seenAt < 3000) {
+      this.reject(conn, 'Ese nombre sigue conectado. Espera unos segundos y vuelve a entrar.');
+      return;
+    }
+    const old = guest.conn;
+    Object.assign(guest, { conn, link, token: message.token, gone: false, ready: false, keyId: 0, seenAt: now });
+    if (old !== conn) old.close();
+    this.queues[guest.seat] = [];
+    this.keys[guest.seat] = 0;
+    send(conn, { t: 'resyncing' });
+    this.rejoining.push(guest);
+    this.say('Sala', `${guest.name} volvió`);
+  }
+
+  async sendState(guests, { parts, groups, held }, frame) {
+    const packed = await Promise.all(parts.map(async (p) => ({
+      save: (await gzip(p.save)).buffer,
+      state: (await gzip(p.state)).buffer,
+      link: (await gzip(p.link)).buffer,
+    })));
+    this.teamsSent = '';
+    for (const g of guests) {
+      g.ack = frame;
+      send(g.conn, { ...this.startMessage(g), saves: null, resume: { frame, held, groups, parts: packed } });
+    }
   }
 
   onLeave(conn) {
@@ -481,10 +528,15 @@ export class HostRoom extends Room {
     // Se consume un cambio por fotograma para no perder pulsaciones cortas.
     this.keys[0] = readKeys();
     for (let i = 1; i < this.engine.count; i++) if (this.queues[i].length) this.keys[i] = this.queues[i].shift();
-    const record = net.makeRecord(this.keys, this.speedIndex, this.cableChange);
+    const joining = this.rejoining.splice(0);
+    const record = net.makeRecord(this.keys, this.speedIndex, this.cableChange, joining.length > 0);
     this.cableChange = null;
     this.step(net.readRecord(record, this.engine.count));
     this.history[this.frames % HISTORY] = record;
+    if (joining.length) {
+      this.sendState(joining, this.snapshotTaken, this.frames - 1)
+        .catch(() => joining.forEach((g) => this.reject(g.conn, 'No se pudo enviar la partida')));
+    }
     this.ui.audio(this.engine.audio(0), this.engine.audioRate(0), 2);
     if (this.mode === 'video') this.sendAudio();
     else if (this.frames % HASH_EVERY === 0) this.broadcast({ t: 'hash', n: this.frames, h: this.engine.hash() });
@@ -659,6 +711,7 @@ export class GuestRoom extends Room {
     this.myHashes = new Map();
     this.hostHashes = new Map();
     this.broken = false;
+    this.skipResync = 0;
     this.latest = [];
     this.decoding = [];
     this.videoSeq = [];
@@ -799,6 +852,10 @@ export class GuestRoom extends Room {
     if (!message || typeof message !== 'object') return;
     this.heardAt = performance.now();
     switch (message.t) {
+      case 'resyncing':
+        this.resumed = true;
+        this.ui.status('Recuperando la partida…');
+        break;
       case 'rom':
         this.onRom(message);
         break;
@@ -900,7 +957,20 @@ export class GuestRoom extends Room {
       this.ui.status('Cargando…');
       const M = await loadEngine();
       this.engine = new Engine(M);
-      this.engine.start(this.names.length, this.rom, message.saves.map(toBytes), message.rtc);
+      const { resume } = message;
+      const parts = resume && await Promise.all(resume.parts.map(async (p) => ({
+        save: await gunzip(p.save), state: await gunzip(p.state), link: await gunzip(p.link),
+      })));
+      const saves = parts ? parts.map((p) => p.save) : message.saves.map(toBytes);
+      this.engine.start(this.names.length, this.rom, saves, message.rtc);
+      this.frames = this.statsFrames = 0;
+      if (resume) {
+        this.engine.holdClock(resume.held);
+        this.engine.groups = resume.groups;
+        this.engine.restore(parts);
+        this.frames = this.statsFrames = this.received = resume.frame;
+        this.skipResync = resume.frame + 1; // la copia ya es de ese punto
+      }
       send(this.conn, { t: 'ready' });
       this.ui.status('');
     }

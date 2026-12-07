@@ -945,6 +945,9 @@ void mgs_quit(void) {
 
 /* ---- quetzalLink additions ---- */
 
+/* Which players are on a cable made by mgs_set_cable. */
+static bool g_linked[MAX_PLAYERS];
+
 /* Rewire the virtual link cable while the games run. groups[i] is 0 or 1 to
  * plug player i into that cable, anything else to leave it unplugged. Players
  * are numbered on each cable in seat order. A cable with fewer than two
@@ -968,6 +971,7 @@ void mgs_set_cable(int g0, int g1, int g2, int g3) {
 		g_has_coord2 = false;
 	}
 	memset(g_asleep, 0, sizeof(g_asleep));
+	memset(g_linked, 0, sizeof(g_linked));
 	for (int g = 0; g < 2; ++g) {
 		struct GBASIOLockstepCoordinator* coord = g ? &g_coord2 : &g_coord;
 		int members = 0;
@@ -996,6 +1000,7 @@ void mgs_set_cable(int g0, int g1, int g2, int g3) {
 			g_users[i].wake = user_wake;
 			GBASIOLockstepDriverCreate(&g_drivers[i], &g_users[i]);
 			GBASIOLockstepCoordinatorAttach(coord, &g_drivers[i]);
+			g_linked[i] = true;
 			/* Forget the current serial mode so it is announced below. */
 			((struct GBA*) p->core->board)->sio.mode = (enum GBASIOMode) -1;
 			p->core->setPeripheral(p->core, mPERIPH_GBA_LINK_PORT, &g_drivers[i]);
@@ -1012,6 +1017,37 @@ void mgs_set_cable(int g0, int g1, int g2, int g3) {
 			GBASIOWriteRCNT(sio, sio->rcnt);
 		}
 	}
+}
+
+/* The cable's own state (pending events, modes, transfer in flight) is not part
+ * of a core save state. To hand a running session to another browser: load the
+ * core states, plug the cable with mgs_set_cable and then load these. */
+static void* g_link = NULL;
+
+EMSCRIPTEN_KEEPALIVE
+size_t mgs_save_link(int player) {
+	free(g_link);
+	g_link = NULL;
+	if (player < 0 || player >= g_count || !g_linked[player]) {
+		return 0;
+	}
+	size_t size = 0;
+	g_drivers[player].d.saveState(&g_drivers[player].d, &g_link, &size);
+	return size;
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint8_t* mgs_link_ptr(void) {
+	return g_link;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int mgs_load_link(int player, const uint8_t* data, size_t size) {
+	if (player < 0 || player >= g_count || !g_linked[player]) {
+		return -2;
+	}
+	mTimingDeschedule(g_players[player].core->timing, &g_drivers[player].event);
+	return g_drivers[player].d.loadState(&g_drivers[player].d, data, size) ? 0 : -3;
 }
 
 /* Make the cartridge clock advance with emulated frames from a shared start, so
