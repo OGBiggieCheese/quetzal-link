@@ -9,7 +9,7 @@
 import { Engine, FPS, loadEngine } from './engine.js';
 import { startTicker, FrameEncoder } from './media.js';
 import { readKeys } from './input.js';
-import { sameBytes, isBlank } from './store.js';
+import { sameBytes, isBlank, fingerprint } from './store.js';
 import * as net from './net.js';
 import { createTeamReader } from './team.js';
 
@@ -17,6 +17,8 @@ const PREFIX = 'quetzal-link-2-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MAX_SEATS = 4;
 const MAX_SAVE = 200000;
+const MAX_ROM = 32 * 1024 * 1024;
+const ROM_CHUNK = 64 * 1024;
 const FRAME_MS = 1000 / FPS;
 const HASH_EVERY = 180;
 const SAVE_EVERY_MS = 1500;
@@ -57,7 +59,7 @@ const send = (conn, message) => {
 
 // Base común: estado visible de la sala y guardado de la partida propia.
 class Room {
-  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams }
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending }
   constructor({ ui, name, save }) {
     this.ui = ui;
     this.name = cleanName(name);
@@ -125,6 +127,9 @@ export class HostRoom extends Room {
     this.mode = options.mode;
     this.rom = options.rom;
     this.romHash = options.romHash;
+    this.romName = options.romName;
+    this.shareRom = Boolean(options.shareRom);
+    this.sending = new Set();   // invitados que aún están recibiendo el juego
     this.reopen = options.reopen || null; // código de una sala anterior
     this.guests = [];
     this.keys = [0, 0, 0, 0];
@@ -244,6 +249,32 @@ export class HostRoom extends Room {
     }
   }
 
+  // Solo antes de empezar y si el anfitrión lo permitió: va directo, sin servidores.
+  async sendRom(conn) {
+    if (this.sending.has(conn)) return;
+    this.sending.add(conn);
+    this.ui.sending(this.sending.size);
+    const total = this.rom.length;
+    send(conn, { t: 'rom', name: this.romName, hash: this.romHash, size: total });
+    const channel = conn.dataChannel;
+    channel.bufferedAmountLowThreshold = 256 * 1024;
+    for (let at = 0; at < total && conn.open && !this.closed; at += ROM_CHUNK) {
+      // Sin llenar la cola de envío. Se espera al aviso del canal y no a un
+      // temporizador: el navegador los frena si el anfitrión cambia de app.
+      if (channel.bufferedAmount > 1 << 20) {
+        await new Promise((resolve) => {
+          channel.addEventListener('bufferedamountlow', resolve, { once: true });
+          channel.addEventListener('close', resolve, { once: true });
+        });
+      }
+      send(conn, { t: 'rom-part', at, data: this.rom.slice(at, at + ROM_CHUNK).buffer });
+    }
+  }
+
+  sent(conn) {
+    if (this.sending.delete(conn)) this.ui.sending(this.sending.size);
+  }
+
   onJoin(conn, message, link) {
     const name = cleanName(message.name);
     const save = toBytes(message.save);
@@ -252,9 +283,14 @@ export class HostRoom extends Room {
       return;
     }
     if (this.mode === 'inputs' && message.romHash !== this.romHash) {
+      if (this.shareRom && !this.started && this.guests.length < MAX_SEATS - 1) {
+        this.sendRom(conn);
+        return;
+      }
       this.reject(conn, 'Necesitas exactamente la misma ROM que el anfitrión');
       return;
     }
+    this.sent(conn);
     if (this.started && this.mode === 'inputs') {
       this.onResume(conn, message, link);
       return;
@@ -312,6 +348,7 @@ export class HostRoom extends Room {
   }
 
   onLeave(conn) {
+    this.sent(conn);
     const guest = this.find(conn);
     if (!guest || guest.gone) return;
     if (!this.started) {
@@ -646,6 +683,10 @@ export class GuestRoom extends Room {
       conn.on('data', (message) => { if (conn === this.conn) this.onMessage(message); });
       conn.on('close', () => { if (conn === this.conn) this.onClose(); });
     });
+    this.sendJoin();
+  }
+
+  sendJoin() {
     send(this.conn, {
       t: 'join',
       name: this.name,
@@ -689,10 +730,51 @@ export class GuestRoom extends Room {
     if (!this.resumed && !this.closed) this.ui.status('No se pudo volver a la sala');
   }
 
+  // El anfitrión ofrece su juego porque aquí falta o es otro.
+  onRom({ name, hash, size }) {
+    if (this.started || !Number.isInteger(size) || size <= 0 || size > MAX_ROM) return;
+    if (this.romHash && !this.incoming
+      && !window.confirm('El anfitrión usa otro juego. ¿Descargar el suyo y reemplazar el que tienes cargado?')) {
+      this.closed = true;
+      this.conn.close();
+      this.ui.status('No se descargó el juego: no puedes entrar a esta sala.');
+      return;
+    }
+    this.incoming = { name: String(name || 'juego.gba').slice(0, 100), hash, bytes: new Uint8Array(size), got: 0 };
+    this.ui.status('Descargando el juego del anfitrión… 0 %');
+  }
+
+  onRomPart({ at, data }) {
+    const file = this.incoming;
+    const part = toBytes(data);
+    if (!file || !part || at !== file.got || at + part.length > file.bytes.length) return;
+    file.bytes.set(part, at);
+    file.got += part.length;
+    this.ui.status(`Descargando el juego del anfitrión… ${Math.floor((file.got * 100) / file.bytes.length)} %`);
+    if (file.got < file.bytes.length) return;
+    this.incoming = null;
+    if (fingerprint(file.bytes) !== file.hash) {
+      this.closed = true;
+      this.ui.status('El juego llegó dañado. Vuelve a entrar.');
+      return;
+    }
+    this.rom = file.bytes;
+    this.romHash = file.hash;
+    this.ui.rom({ bytes: file.bytes, name: file.name, hash: file.hash });
+    this.ui.status('');
+    this.sendJoin();
+  }
+
   onMessage(message) {
     if (!message || typeof message !== 'object') return;
     this.heardAt = performance.now();
     switch (message.t) {
+      case 'rom':
+        this.onRom(message);
+        break;
+      case 'rom-part':
+        this.onRomPart(message);
+        break;
       case 'resume':
         this.resumed = true;
         this.groups = message.groups;
