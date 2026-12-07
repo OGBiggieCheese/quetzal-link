@@ -30,6 +30,9 @@ const LOAD_TIMEOUT_MS = 60000;
 const SILENCE_MS = 8000;     // sin noticias: el invitado reconecta (en B, además se libera su plaza)
 const RETRIES = 200;         // unos 15 minutos: da tiempo a que el anfitrión reabra
 const THUMB_EVERY = 8;
+const PACE_EVERY_MS = 200;   // cada cuánto un invitado dice cuánto lleva sin ejecutar
+const PACE_HIGH = 20;        // fotogramas pendientes: el anfitrión frena
+const PACE_LOW = 8;          // todos al día: vuelve a acelerar
 
 const randomCode = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => ALPHABET[b % ALPHABET.length]).join('');
@@ -147,6 +150,8 @@ export class HostRoom extends Room {
     this.queues = [[], [], [], []];
     this.cableChange = null;
     this.speedIndex = 0;
+    this.pace = 1;              // parte de la velocidad pedida que aguantan todos
+    this.pacedAt = 0;
     this.accumulator = 0;
     this.last = 0;
     this.history = new Array(HISTORY);
@@ -315,6 +320,10 @@ export class HostRoom extends Room {
         break;
       case 'view':
         guest.view = message.seat | 0;
+        break;
+      case 'pace':
+        guest.behind = message.behind | 0;
+        guest.behindAt = performance.now();
         break;
       case 'ping':
         if (Number.isFinite(message.rtt)) guest.ping = message.rtt;
@@ -645,9 +654,30 @@ export class HostRoom extends Room {
     this.stopTicker = startTicker(() => this.tick());
   }
 
+  // Velocidad real: la pedida, pero sin dejar atrás al equipo más lento ni
+  // bajar de la normal.
+  actualSpeed(now) {
+    const asked = net.SPEEDS[this.speedIndex];
+    if (asked === 1) {
+      this.pace = 1;
+      return 1;
+    }
+    if (now - this.pacedAt >= PACE_EVERY_MS) {
+      this.pacedAt = now;
+      const worst = Math.max(0, ...this.guests
+        .filter((g) => !g.gone && g.ready && now - g.behindAt < 1500)
+        .map((g) => g.behind));
+      if (worst > PACE_HIGH) this.pace *= 0.85;
+      else if (worst < PACE_LOW) this.pace *= 1.05;
+      this.pace = Math.min(1, Math.max(1 / asked, this.pace));
+    }
+    return asked * this.pace;
+  }
+
   tick() {
     const now = performance.now();
-    const stepMs = FRAME_MS / net.SPEEDS[this.speedIndex];
+    const speed = this.actualSpeed(now);
+    const stepMs = FRAME_MS / speed;
     this.accumulator = Math.min(this.accumulator + now - this.last, stepMs * 6);
     this.last = now;
     let ran = 0;
@@ -673,7 +703,8 @@ export class HostRoom extends Room {
         }
       }
     }
-    this.countFrame(now, { ping: null });
+    const slowed = this.pace < 0.95 ? speed : null;
+    this.countFrame(now, { ping: null, slowed });
   }
 
   // El anfitrión lee los equipos y los reparte: sirve igual en los dos modos.
@@ -1179,6 +1210,10 @@ export class GuestRoom extends Room {
     }
     if (this.mode === 'inputs' && this.engine && !this.broken) {
       this.runQueued(now);
+      if (now - (this.pacedAt || 0) >= PACE_EVERY_MS) {
+        this.pacedAt = now;
+        send(this.conn, { t: 'pace', behind: this.queue.length });
+      }
       if (now - this.savedAt > SAVE_EVERY_MS) {
         this.savedAt = now;
         this.keepSave(this.engine.exportSave(this.seat));
@@ -1197,7 +1232,7 @@ export class GuestRoom extends Room {
     const start = performance.now();
     const cushion = 3 * this.speed;
     let ran = 0;
-    while (this.queue.length && ran < 12 && performance.now() - start < 30) {
+    while (this.queue.length && ran < 12 && performance.now() - start < 20) {
       const paced = this.accumulator >= stepMs;
       if (!paced && this.queue.length <= cushion) break;
       if (paced) this.accumulator -= stepMs;

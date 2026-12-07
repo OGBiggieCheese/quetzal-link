@@ -4,10 +4,19 @@ import { WIDTH, HEIGHT } from './engine.js';
 // Los temporizadores de un worker no se frenan al cambiar de pestaña como
 // requestAnimationFrame, así la sala no se congela si el anfitrión mira otra cosa.
 export function startTicker(fn) {
-  const url = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 4);'], { type: 'text/javascript' }));
+  // No se manda otro aviso hasta que se atendió el anterior. Si no, un equipo
+  // lento los acumula en cola y los mensajes de la red esperan detrás.
+  const clock = 'let busy = false; onmessage = () => { busy = false; }; setInterval(() => { if (!busy) { busy = true; postMessage(0); } }, 4);';
+  const url = URL.createObjectURL(new Blob([clock], { type: 'text/javascript' }));
   const worker = new Worker(url);
   URL.revokeObjectURL(url);
-  worker.onmessage = fn;
+  worker.onmessage = () => {
+    try {
+      fn();
+    } finally {
+      worker.postMessage(0);
+    }
+  };
   return () => worker.terminate();
 }
 
