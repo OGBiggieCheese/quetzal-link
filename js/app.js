@@ -81,6 +81,30 @@ $('save-remove').onclick = async () => {
   refreshFiles();
 };
 
+async function showFolder() {
+  const dir = await store.getFile('folder').catch(() => null);
+  $('folder').textContent = dir ? 'Cambiar carpeta' : 'Elegir carpeta';
+  $('folder-info').textContent = dir
+    ? `Cada vez que guardes, se copia en «${dir.name}» como Quetzal y la fecha.`
+    : 'Cada vez que guardes, tu partida se copia ahí.';
+}
+if (window.showDirectoryPicker) {
+  $('folder-box').hidden = false;
+  showFolder();
+}
+$('folder').onclick = async () => {
+  let dir;
+  try {
+    dir = await window.showDirectoryPicker({ id: 'quetzal', mode: 'readwrite' });
+  } catch (_) {
+    return; // se cerró sin elegir
+  }
+  await store.putFile('folder', dir);
+  const save = await store.getFile('save');
+  if (save) await store.copyToFolder(save.bytes);
+  showFolder();
+};
+
 $('save-export').onclick = async () => {
   const save = await store.getFile('save');
   if (save) download(save.bytes, 'quetzal.sav');
@@ -608,7 +632,10 @@ const ui = {
         return;
       }
       const onPc = await store.backupToPc(player, bytes);
-      status(onPc ? '✓ Partida guardada (dispositivo y PC)' : '✓ Partida guardada en este dispositivo', true);
+      const file = await store.copyToFolder(bytes);
+      if (file === false) status('Guardada, pero no se pudo copiar a tu carpeta. Revisa el permiso en ≡.');
+      else if (file) status(`✓ Partida guardada y copiada como ${file}`, true);
+      else status(onPc ? '✓ Partida guardada (dispositivo y PC)' : '✓ Partida guardada en este dispositivo', true);
       clearTimeout(noticeTimer);
       noticeTimer = setTimeout(() => status(''), 3000);
     });
@@ -619,6 +646,7 @@ const ui = {
 
 async function enter(create, previous) {
   audio.unlock();
+  store.askFolder().catch(() => {}); // aprovecha este clic para el permiso
   const name = $('name').value.trim();
   const code = $('code').value.trim();
   if (!name) { status('Escribe tu nombre'); return; }
