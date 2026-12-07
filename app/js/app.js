@@ -628,9 +628,8 @@ const ui = {
     $('ask-no').onclick = () => { room.link({ req: 'decline', with: from }); $('ask').hidden = true; };
   },
   status,
-  stats({ fps, ping, behind, slowed }) {
+  stats({ fps, ping, behind }) {
     const parts = [`${fps} fps`];
-    if (slowed) parts.push(`frenado a x${slowed.toFixed(1)} para que sigan todos`);
     if (behind > 10) parts.push(`atrasado ${behind}`);
     $('stats').textContent = parts.join(' · ');
     if (ping !== null) $('stats').append(' · ', Object.assign(document.createElement('span'), { textContent: `ping ${ping} ms`, className: `ping-${pingLevel(ping)}` }));
