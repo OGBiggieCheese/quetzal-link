@@ -86,7 +86,7 @@
     <p>Código de sala</p>
     <span id="lobby-code"></span>
     <div class="row">
-      <button id="share" type="button">Compartir sala</button>
+      <button id="copy-code" type="button">Copiar código</button>
       <button id="copy" type="button">Copiar enlace</button>
     </div>
   </div>
@@ -131,6 +131,7 @@
     <!-- En móvil horizontal esto es el cajón que sale por la derecha. -->
     <div id="side">
       <div id="thumbs"></div>
+      <p id="trainer" hidden></p>
       <ul id="team" aria-label="Equipo de la pantalla que miras"></ul>
     </div>
   </div>
@@ -180,6 +181,16 @@
   </div>
   <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando. T = escribir en el chat, 1 a 6 = reacciones.</p>
 </main>
+
+<dialog id="summary">
+  <h2>Resumen de la sesión</h2>
+  <p id="summary-time" class="hint"></p>
+  <ul id="summary-list"></ul>
+  <div class="row">
+    <button id="summary-copy" type="button">Copiar</button>
+    <button id="summary-close" type="button">Cerrar</button>
+  </div>
+</dialog>
 
 <p id="status" role="status" hidden></p>
 

@@ -23,6 +23,7 @@ const ROM_SILENCE_MS = 30000;
 const FRAME_MS = 1000 / FPS;
 const HASH_EVERY = 180;
 const SAVE_EVERY_MS = 1500;
+const SESSION_EVERY_MS = 10000; // foto de la partida por si el anfitrión recarga
 const HISTORY = 18000;       // fotogramas que se pueden reenviar (5 minutos)
 const PER_PACKET = 100;
 const LOAD_TIMEOUT_MS = 60000;
@@ -64,7 +65,7 @@ const send = (conn, message) => {
 
 // Base común: estado visible de la sala y guardado de la partida propia.
 class Room {
-  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings }
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings, session, askJoin }
   constructor({ ui, name, save }) {
     this.ui = ui;
     this.name = cleanName(name);
@@ -155,10 +156,17 @@ export class HostRoom extends Room {
     this.thumbFrame = 0;
     this.pendingAsk = null;
     this.rejoining = [];        // vuelven tras recargar y esperan la partida
+    this.session = options.session || null; // foto de una partida para continuarla
+    this.sessionAt = 0;
+    this.floor = 0;             // antes de este fotograma no se puede reanudar con historial
+    this.waiting = null;        // quien pide entrar con la partida empezada
+    this.building = false;
   }
 
   async open() {
     this.code = this.reopen || randomCode();
+    // Las consolas se preparan antes de abrir la puerta.
+    if (this.session) await this.loadSession(this.session);
     // Tras un cierre brusco, el servidor tarda un poco en liberar el código.
     for (let attempt = 0; ; attempt++) {
       try {
@@ -183,7 +191,13 @@ export class HostRoom extends Room {
       conn.on('error', () => this.onLeave(conn));
     });
     this.peer.on('disconnected', () => { if (!this.closed) this.peer.reconnect(); });
-    this.publishLobby();
+    if (this.session) {
+      this.ui.start({ seat: 0, names: this.names, mode: this.mode, groups: this.groups, host: true });
+      this.runWhenReady();
+      this.say('Sala', 'Partida recuperada. Los demás entran con el mismo código y nombre.');
+    } else {
+      this.publishLobby();
+    }
     this.pingBoard = setInterval(() => this.publishPings(), 2000);
   }
 
@@ -193,6 +207,47 @@ export class HostRoom extends Room {
     const pings = [null, ...this.guests.map((g) => (g.gone ? -1 : g.ping ?? null))];
     this.broadcast({ t: 'pings', pings });
     this.ui.pings(pings);
+  }
+
+  // Deja la sala como estaba al hacer la foto; los invitados vuelven por su nombre.
+  async loadSession(session) {
+    this.ui.status('Recuperando la partida…');
+    this.mode = session.mode;
+    this.names = session.names;
+    this.name = session.names[0];
+    this.rtc = session.rtc;
+    this.groups = session.groups;
+    this.engine = new Engine(await loadEngine());
+    this.engine.boot(this.rom, session);
+    this.readTeam = createTeamReader(this.rom);
+    this.teamsSent = '';
+    this.saves = session.parts.map((p) => p.save);
+    this.mySave = this.lastSave = this.saves[0];
+    this.encoders = this.names.map(() => new FrameEncoder());
+    this.frames = this.statsFrames = this.floor = session.frame;
+    this.guests = this.names.slice(1).map((name, i) => this.newGuest({ name, save: this.saves[i + 1], seat: i + 1, gone: true }));
+    this.started = true;
+    this.ui.status('');
+  }
+
+  newGuest(fields) {
+    return { conn: null, link: null, token: null, view: fields.seat, ready: false, gone: false, ack: 0, keyId: 0, seenAt: 0, ...fields };
+  }
+
+  // Foto completa de la partida, para continuarla si esta página se recarga.
+  persist() {
+    if (!this.running || this.closed) return;
+    this.sessionAt = performance.now();
+    let parts;
+    try {
+      parts = this.engine.snapshot();
+    } catch (_) {
+      return; // se intentará en la siguiente
+    }
+    this.ui.session({
+      code: this.code, mode: this.mode, names: this.names, romHash: this.romHash, rtc: this.rtc,
+      groups: this.engine.groups.slice(), held: this.engine.held, frame: this.frames, parts, at: Date.now(),
+    });
   }
 
   find(conn) {
@@ -245,6 +300,7 @@ export class HostRoom extends Room {
       e.seenAt = performance.now();
       if (message.t === 'ping') send(conn, { t: 'pong', at: message.at });
     }
+    if (this.waiting?.conn === conn && message.t === 'ping') send(conn, { t: 'pong', at: message.at });
     const guest = this.find(conn);
     if (!guest) return;
     guest.seenAt = performance.now();
@@ -325,7 +381,7 @@ export class HostRoom extends Room {
       return;
     }
     if (this.mode === 'inputs' && message.romHash !== this.romHash) {
-      if (this.shareRom && !this.started && this.guests.length < MAX_SEATS - 1) {
+      if (this.shareRom && this.guests.length < MAX_SEATS - 1) {
         const got = message.romGot?.hash === this.romHash ? message.romGot.got : 0;
         const from = Number.isInteger(got) && got > 0 && got < this.rom.length ? got : 0;
         this.sendRom(conn, String(message.token || conn.peer), from);
@@ -335,6 +391,7 @@ export class HostRoom extends Room {
       return;
     }
     this.sent(conn);
+    if (this.building) return; // volverá a pedirlo en unos segundos
     if (this.started && this.mode === 'inputs') {
       this.onResume(conn, message, link);
       return;
@@ -343,8 +400,12 @@ export class HostRoom extends Room {
       // En el modo vídeo se puede volver a entrar: la consola sigue encendida.
       const old = this.guests.find((g) => g.gone && g.name === name);
       if (!old) {
-        send(conn, { t: 'error', message: 'La partida ya empezó', retry: true });
-        setTimeout(() => conn.close(), 500);
+        if (this.guests.some((g) => g.name === name)) {
+          send(conn, { t: 'error', message: 'Ese nombre sigue conectado', retry: true });
+          setTimeout(() => conn.close(), 500);
+        } else {
+          this.onLateJoin(conn, message, link);
+        }
         return;
       }
       Object.assign(old, { conn, link, gone: false, saveSent: null, keyId: 0, seenAt: performance.now() });
@@ -371,7 +432,7 @@ export class HostRoom extends Room {
   onResume(conn, message, link) {
     const guest = this.guests.find((g) => g.token && g.token === message.token);
     const have = message.have;
-    if (!guest || !Number.isInteger(have) || have < 0 || have > this.frames) {
+    if (!guest || !Number.isInteger(have) || have < this.floor || have > this.frames) {
       this.onRejoin(conn, message, link);
       return;
     }
@@ -397,22 +458,113 @@ export class HostRoom extends Room {
     const name = cleanName(message.name);
     const guest = this.guests.find((g) => g.name === name);
     const now = performance.now();
-    if (!guest || !this.running) {
-      this.reject(conn, 'La partida ya empezó. Para volver, entra con el mismo nombre que tenías.');
+    if (!this.running) {
+      send(conn, { t: 'error', message: 'La sala aún está cargando. Prueba en unos segundos.', retry: true });
+      setTimeout(() => conn.close(), 500);
       return;
     }
-    if (!guest.gone && now - guest.seenAt < 3000) {
+    if (!guest) {
+      this.onLateJoin(conn, message, link);
+      return;
+    }
+    if (!guest.gone && guest.token !== message.token && now - guest.seenAt < 3000) {
       this.reject(conn, 'Ese nombre sigue conectado. Espera unos segundos y vuelve a entrar.');
       return;
     }
     const old = guest.conn;
     Object.assign(guest, { conn, link, token: message.token, gone: false, ready: false, keyId: 0, seenAt: now });
-    if (old !== conn) old.close();
+    if (old !== conn) old?.close();
     this.queues[guest.seat] = [];
     this.keys[guest.seat] = 0;
     send(conn, { t: 'resyncing' });
     this.rejoining.push(guest);
     this.say('Sala', `${guest.name} volvió`);
+  }
+
+  // Alguien nuevo con la partida en marcha: decide el anfitrión.
+  onLateJoin(conn, message, link) {
+    const name = cleanName(message.name);
+    if (name === this.name) {
+      this.reject(conn, 'Ya hay alguien con ese nombre');
+      return;
+    }
+    if (this.guests.length >= MAX_SEATS - 1) {
+      this.reject(conn, 'La sala está llena. Para volver, entra con el mismo nombre que tenías.');
+      return;
+    }
+    if (this.waiting && this.waiting.name !== name && this.waiting.conn.open) {
+      send(conn, { t: 'error', message: 'Otra persona está esperando entrar. Prueba en un momento.', retry: true });
+      setTimeout(() => conn.close(), 500);
+      return;
+    }
+    const asked = this.waiting?.name === name;
+    this.waiting = { conn, link, name, save: toBytes(message.save), token: message.token };
+    send(conn, { t: 'waiting' });
+    if (asked) return;
+    this.ui.askJoin(name, () => this.addPlayer(), () => {
+      if (this.waiting) this.reject(this.waiting.conn, 'El anfitrión no te dejó entrar ahora');
+      this.waiting = null;
+    });
+  }
+
+  // El motor tiene un número fijo de consolas: se arma otro con una más, se
+  // cargan las que ya jugaban y todos arrancan desde esa misma foto.
+  async addPlayer() {
+    const join = this.waiting;
+    this.waiting = null;
+    if (!join?.conn.open || !this.running || this.building || this.guests.length >= MAX_SEATS - 1) return;
+    this.building = true;
+    this.running = false;
+    this.stopTicker?.();
+    this.stopTicker = null;
+    this.ui.status(`Entrando ${join.name}…`);
+    const seat = this.guests.length + 1;
+    const names = [...this.names, join.name];
+    const empty = new Uint8Array(0);
+    let photo;
+    try {
+      photo = {
+        parts: [...this.engine.snapshot(), { save: join.save || empty, state: empty, link: empty }],
+        groups: [...this.engine.groups, -1], // sin cable: no corta el que ya esté en uso
+        held: this.engine.held,
+        rtc: this.rtc,
+      };
+      const engine = new Engine(await loadEngine());
+      engine.boot(this.rom, photo);
+      this.engine = engine;
+    } catch (_) {
+      this.reject(join.conn, 'No se pudo añadir otra consola');
+      this.building = false;
+      this.started = true;
+      this.runWhenReady();
+      return;
+    }
+    this.names = names;
+    this.groups = photo.groups;
+    this.saves = photo.parts.map((p) => p.save);
+    this.encoders.push(new FrameEncoder());
+    this.guests.push(this.newGuest({ conn: join.conn, link: join.link, token: join.token, name: join.name, save: join.save, seat }));
+    this.floor = this.frames;
+    this.speedIndex = 0;
+    this.cableChange = null;
+    this.pendingAsk = null;
+    this.rejoining = [];
+    this.teamsSent = '';
+    this.queues = [[], [], [], []];
+    this.keys = [0, 0, 0, 0];
+    if (join.save && !isBlank(join.save)) this.ui.friendSave(join.name, join.save);
+    const present = this.guests.filter((g) => !g.gone);
+    present.forEach((g) => Object.assign(g, { ready: this.mode === 'video', ack: this.frames, keyId: 0, saveSent: null, seenAt: performance.now() }));
+    if (this.mode === 'video') present.forEach((g) => send(g.conn, this.startMessage(g)));
+    else await this.sendState(present, photo, this.frames);
+    this.ui.start({ seat: 0, names: this.names, mode: this.mode, groups: this.groups, host: true });
+    this.building = false;
+    this.say('Sala', `${join.name} se unió. Para incluirle en el cable, usen "Conectar a todos".`);
+    this.ui.status('Esperando a que carguen los demás…');
+    this.loadTimer = setTimeout(() => {
+      for (const g of this.guests) if (!g.ready) this.onLeave(g.conn);
+    }, LOAD_TIMEOUT_MS);
+    this.runWhenReady();
   }
 
   async sendState(guests, { parts, groups, held }, frame) {
@@ -430,6 +582,7 @@ export class HostRoom extends Room {
 
   onLeave(conn) {
     this.sent(conn);
+    if (this.waiting?.conn === conn) this.waiting = null;
     const guest = this.find(conn);
     if (!guest || guest.gone) return;
     if (!this.started) {
@@ -483,7 +636,7 @@ export class HostRoom extends Room {
   }
 
   runWhenReady() {
-    if (this.running || !this.started || !this.guests.every((g) => g.ready || g.gone)) return;
+    if (this.running || this.building || !this.started || !this.guests.every((g) => g.ready || g.gone)) return;
     this.running = true;
     clearTimeout(this.loadTimer);
     this.last = this.statsAt = performance.now();
@@ -510,7 +663,8 @@ export class HostRoom extends Room {
     }
     if (now - this.savedAt > SAVE_EVERY_MS) {
       this.savedAt = now;
-      this.collectSaves();
+      // Con partida guardada nueva, la foto se renueva ya: nunca queda más vieja.
+      if (this.collectSaves() || now - this.sessionAt > SESSION_EVERY_MS) this.persist();
       this.publishTeams();
       if (this.mode === 'video') {
         for (const g of this.guests) if (!g.gone && now - g.seenAt > SILENCE_MS) {
@@ -598,7 +752,9 @@ export class HostRoom extends Room {
   }
 
   flush() {
-    if (this.engine) this.collectSaves(true);
+    if (!this.engine) return;
+    this.collectSaves(true);
+    this.persist();
   }
 
   // El anfitrión emula todas las consolas en los dos modos: de paso guarda una
@@ -613,13 +769,20 @@ export class HostRoom extends Room {
       }
       g.copied = save;
       this.ui.friendSave(g.name, save);
+      this.changed = true;
     }
   }
 
+  // Devuelve si alguna partida cambió.
   collectSaves(now = false) {
-    this.keepSave(this.engine.exportSave(0), now);
+    this.changed = false;
+    if (this.keepSave(this.engine.exportSave(0), now)) this.changed = true;
     this.copyFriendSaves(now);
-    if (this.mode !== 'video') return;
+    if (this.mode === 'video') this.sendFriendSaves(now);
+    return this.changed;
+  }
+
+  sendFriendSaves(now) {
     for (const g of this.guests) {
       if (g.gone) continue;
       const save = this.engine.exportSave(g.seat);
@@ -863,6 +1026,10 @@ export class GuestRoom extends Room {
     if (!message || typeof message !== 'object') return;
     this.heardAt = performance.now();
     switch (message.t) {
+      case 'waiting':
+        this.resumed = true;
+        this.ui.status('La partida ya empezó. Esperando a que el anfitrión te deje entrar…');
+        break;
       case 'resyncing':
         this.resumed = true;
         this.ui.status('Recuperando la partida…');
@@ -959,6 +1126,11 @@ export class GuestRoom extends Room {
   }
 
   async onStart(message) {
+    // Puede llegar con el juego en marcha (entró alguien o se recuperó la sala).
+    this.stopTicker?.();
+    this.stopTicker = null;
+    this.engine = null;
+    const turn = this.turn = (this.turn || 0) + 1;
     this.resetStream();
     this.mode = message.mode;
     this.seat = message.seat;
@@ -969,22 +1141,21 @@ export class GuestRoom extends Room {
     this.ui.status('');
     if (this.mode === 'inputs') {
       this.ui.status('Cargando…');
-      const M = await loadEngine();
-      this.engine = new Engine(M);
+      const engine = new Engine(await loadEngine());
       const { resume } = message;
       const parts = resume && await Promise.all(resume.parts.map(async (p) => ({
         save: await gunzip(p.save), state: await gunzip(p.state), link: await gunzip(p.link),
       })));
-      const saves = parts ? parts.map((p) => p.save) : message.saves.map(toBytes);
-      this.engine.start(this.names.length, this.rom, saves, message.rtc);
+      if (turn !== this.turn) return; // llegó otro arranque mientras cargaba
       this.frames = this.statsFrames = 0;
       if (resume) {
-        this.engine.holdClock(resume.held);
-        this.engine.groups = resume.groups;
-        this.engine.restore(parts);
+        engine.boot(this.rom, { parts, groups: resume.groups, held: resume.held, rtc: message.rtc });
         this.frames = this.statsFrames = this.received = resume.frame;
         this.skipResync = resume.frame + 1; // la copia ya es de ese punto
+      } else {
+        engine.start(this.names.length, this.rom, message.saves.map(toBytes), message.rtc);
       }
+      this.engine = engine;
       send(this.conn, { t: 'ready' });
       this.ui.status('');
     }

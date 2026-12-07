@@ -5,9 +5,17 @@ export const HEIGHT = 160;
 
 // Un motor nuevo por partida: su memoria es fija y no aguanta arrancar tres
 // consolas dos veces. El anterior lo libera el navegador.
-export function loadEngine() {
-  return window.MgbaSplitScreenWasm();
+export async function loadEngine() {
+  const M = await window.MgbaSplitScreenWasm();
+  // En PC se reservan los 512 MB de entrada: pedir y soltar un bloque grande
+  // agranda la memoria del motor. En móvil crece solo cuando hace falta.
+  if (window.matchMedia('(pointer: fine)').matches) {
+    const block = M._malloc(RESERVE);
+    if (block) M._free(block);
+  }
+  return M;
 }
+const RESERVE = 440 * 1024 * 1024;
 
 export class Engine {
   constructor(M) {
@@ -37,6 +45,15 @@ export class Engine {
     }
     M._mgs_reset_all();
     this.setCable(new Array(count).fill(0));
+  }
+
+  // Arranca desde una foto de la partida (snapshot). Todos los que la carguen
+  // así quedan idénticos. Una consola sin estado (recién llegada) empieza de cero.
+  boot(rom, { parts, groups, held, rtc }) {
+    this.start(parts.length, rom, parts.map((p) => p.save), rtc);
+    this.holdClock(held);
+    this.groups = groups.slice();
+    this.restore(parts);
   }
 
   withBytes(bytes, fn) {
@@ -125,7 +142,9 @@ export class Engine {
     };
     M._mgs_set_cable(-1, -1, -1, -1);
     M._mgs_reset_all();
-    parts.forEach(({ state }, seat) => load(state, (ptr) => M._mgs_load_state_bytes(seat, ptr, state.length)));
+    parts.forEach(({ state }, seat) => {
+      if (state.length) load(state, (ptr) => M._mgs_load_state_bytes(seat, ptr, state.length));
+    });
     this.setCable(this.groups);
     parts.forEach(({ link }, seat) => {
       if (link.length) load(link, (ptr) => M._mgs_load_link(seat, ptr, link.length));

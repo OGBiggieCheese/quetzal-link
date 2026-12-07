@@ -32,6 +32,13 @@ button:disabled { opacity: .5; cursor: default; }
 #lobby-players li[data-level="fair"]::after { color: #ffe66d; }
 #lobby-players li[data-level="bad"]::after { color: #ff6b6b; }
 .ping-good { color: #6fd3b2; }
+#trainer { margin: 4px 0; font-size: .8rem; color: #aaa; text-align: center; flex-basis: 100%; }
+#summary { max-width: min(460px, 92vw); padding: 20px 24px; background: #000; color: #fff; border: 2px solid #ffffff73; border-radius: 16px; }
+#summary::backdrop { background: #000c; }
+#summary h2 { margin: 0 0 4px; font-size: 1.1rem; font-weight: 400; }
+#summary ul { list-style: none; padding: 0; margin: 12px 0 16px; }
+#summary li { display: grid; gap: 2px; padding: 10px 0; border-top: 1px solid #333; }
+#summary li span { color: #aaa; font-size: .85rem; }
 .ping-fair { color: #ffe66d; }
 .ping-bad { color: #ff6b6b; }
 #status.saved { top: 66px; bottom: auto; border-color: #6fd3b2; color: #6fd3b2; z-index: 9; }
@@ -287,7 +294,7 @@ figcaption { font-size: .8rem; color: #888; }
   #game { padding: 12px 20px; }
   #game header { max-width: 1500px; margin: 0 auto; }
   #stage { flex-wrap: nowrap; justify-content: center; gap: 18px; margin-top: 12px; }
-  #main-canvas { width: min(100vw - 340px, (100vh - 200px) * 1.5); border: 1px solid #333; border-radius: 12px; }
+  #main-canvas { width: min(100vw - 340px, (100vh - 230px) * 1.5); border: 1px solid #333; border-radius: 12px; }
   #side { display: flex; flex-direction: column; gap: 14px; width: 270px; max-height: calc(100vh - 100px); overflow-y: auto; }
   #side:not(:has(#thumbs figure:not([hidden]), #team li)) { display: none; }
   #thumbs { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
