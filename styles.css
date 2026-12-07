@@ -51,8 +51,9 @@ body:has(#home:not([hidden])) { background: #000; color: #fff; }
 .modes label { margin: 0; cursor: pointer; }
 .modes span { display: block; padding: 4px 14px; border: 1px solid #333; border-radius: 20px; color: #888; font-size: .85rem; }
 .modes input:checked + span { border-color: #fff; color: #fff; }
+.modes .share { flex-basis: 100%; display: flex; justify-content: center; align-items: center; gap: 8px; color: #aaa; font-size: .8rem; }
 .modes p { flex-basis: 100%; margin: 0; text-align: center; color: #888; font-size: .78rem; }
-.modes:has([value="inputs"]:checked) .for-video, .modes:has([value="video"]:checked) .for-inputs { display: none; }
+.modes:has([value="inputs"]:checked) .for-video, .modes:has([value="video"]:checked) .for-inputs { display: none !important; }
 
 .item { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 0; padding: 12px 0; min-height: 52px; border-top: 1px solid #333; cursor: pointer; }
 .item b { font-weight: 400; }
@@ -92,7 +93,9 @@ canvas { display: block; background: #000; image-rendering: pixelated; aspect-ra
 figcaption { font-size: .8rem; color: #9aa1ad; }
 #panel { max-width: 520px; margin: 12px auto; background: #20232a; border-radius: 10px; padding: 12px; }
 #chat-log { list-style: none; padding: 0; margin: 0 0 8px; max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
-#chat-input { flex: 1; min-width: 0; }
+#chat-input, #quick-input { flex: 1; min-width: 0; }
+#panel-close { float: right; padding: 4px 12px; }
+#say { display: none; }
 .keys { text-align: center; }
 #side { display: contents; }
 #edge, #adjust, #controls-panel { display: none; }
@@ -122,6 +125,9 @@ figcaption { font-size: .8rem; color: #9aa1ad; }
   #touch [data-key="r"] { border-radius: 26px 10px 8px 26px; }
   #touch #menu, #touch #react { min-width: 0; min-height: 0; width: 44px; height: 36px; padding: 0; font-size: 1.3rem; line-height: 1; }
   .middle { display: flex; gap: 8px; }
+  #touch #say { display: inline-block; min-width: 0; min-height: 0; width: 44px; height: 36px; padding: 0; font-size: 1.2rem; line-height: 1; }
+  #chat-form { display: none; }
+  #quick-chat { position: fixed; z-index: 9; top: 6px; left: 50%; transform: translateX(-50%); width: min(520px, 94vw); flex-wrap: nowrap; padding: 6px; background: #1b1e24f2; border: 1px solid #434956; border-radius: 12px; }
   /* En móvil las reacciones salen al tocar ☺. */
   #reactions { display: none; position: fixed; z-index: 8; left: 50%; transform: translateX(-50%); width: min(360px, 96vw); margin: 0; padding: 6px; background: #1b1e24f2; border: 1px solid #434956; border-radius: 12px; }
   #reactions.open { display: flex; }

@@ -370,6 +370,16 @@ function drawCable(groups) {
 // ---- Avisos que llegan de la sala ----
 
 const ui = {
+  // El juego recibido del anfitrión queda guardado como si lo hubieras elegido.
+  rom(received) {
+    rom = received;
+    store.putFile('rom', rom).catch(() => status('No se pudo guardar el juego en este dispositivo'));
+    refreshFiles();
+  },
+  sending(count) {
+    $('start').disabled = count > 0;
+    status(count ? 'Enviando el juego… espera antes de empezar.' : '');
+  },
   lobby({ code, mode, names: list, host }) {
     show('lobby');
     $('lobby-code').textContent = code;
@@ -460,7 +470,7 @@ async function enter(create, previous) {
   status('Conectando…');
   try {
     const save = (await store.getFile('save'))?.bytes || null;
-    const options = { ui, name, save, mode, code, reopen: previous?.code, rom: rom?.bytes, romHash: rom?.hash || null };
+    const options = { ui, name, save, mode, code, reopen: previous?.code, rom: rom?.bytes, romHash: rom?.hash || null, romName: rom?.name, shareRom: $('share-rom').checked };
     room = create ? new HostRoom(options) : new GuestRoom(options);
     status('');
     await room.open();
@@ -567,6 +577,27 @@ $('chat-form').onsubmit = (e) => {
   if (text) room.chat(text);
   $('chat-input').value = '';
   $('chat-input').blur(); // las teclas vuelven al juego
+};
+
+// En móvil se escribe en una barra arriba, a salvo del teclado, que se cierra al enviar.
+function quickChat(open) {
+  $('quick-chat').hidden = !open;
+  if (!open) return $('quick-input').blur();
+  openDrawer(false);
+  $('panel').hidden = $('controls-panel').hidden = true;
+  $('reactions').classList.remove('open');
+  $('quick-input').focus();
+}
+$('say').onclick = () => quickChat($('quick-chat').hidden);
+$('quick-close').onclick = () => quickChat(false);
+$('panel-close').onclick = () => { $('panel').hidden = true; };
+$('quick-input').addEventListener('keydown', (e) => { if (e.key === 'Escape') quickChat(false); });
+$('quick-chat').onsubmit = (e) => {
+  e.preventDefault();
+  const text = $('quick-input').value.trim();
+  if (text) room.chat(text);
+  $('quick-input').value = '';
+  quickChat(false);
 };
 document.addEventListener('pointerdown', () => { if (room) audio.unlock(); });
 window.addEventListener('beforeunload', (e) => {

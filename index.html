@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
 <meta name="referrer" content="no-referrer">
 <title>Quetzal Link</title>
 <link rel="stylesheet" href="styles.css">
@@ -58,6 +58,7 @@
       <label><input type="radio" name="mode" value="inputs" checked><span>Todos emulan</span></label>
       <label><input type="radio" name="mode" value="video"><span>Emulas tú</span></label>
       <p class="for-inputs">Pocos datos. Todos necesitan el mismo juego.</p>
+      <label class="for-inputs share"><input type="checkbox" id="share-rom"> Enviar mi juego a quien no lo tenga</label>
       <p class="for-video">Para móviles flojos. Los demás solo necesitan su partida.</p>
     </div>
   </div>
@@ -138,7 +139,14 @@
     </div>
   </div>
 
+  <form id="quick-chat" class="row" hidden>
+    <input id="quick-input" maxlength="200" autocomplete="off" enterkeyhint="send" placeholder="Mensaje" aria-label="Mensaje">
+    <button>Enviar</button>
+    <button id="quick-close" type="button" aria-label="Cerrar">✕</button>
+  </form>
+
   <aside id="panel" hidden>
+    <button id="panel-close" type="button" aria-label="Cerrar">✕</button>
     <h2>Cable</h2>
     <p class="hint">Antes de cambiarlo, salid del multijugador dentro del juego.</p>
     <p id="cable-state"></p>
@@ -152,7 +160,7 @@
   </aside>
 
   <div id="touch">
-    <div class="shoulders"><button data-key="l">L</button><span class="middle"><button id="menu" type="button" aria-label="Menú">≡</button><button id="react" type="button" aria-label="Reacciones" aria-controls="reactions">☺</button></span><button data-key="r">R</button></div>
+    <div class="shoulders"><button data-key="l">L</button><span class="middle"><button id="menu" type="button" aria-label="Menú">≡</button><button id="react" type="button" aria-label="Reacciones" aria-controls="reactions">☺</button><button id="say" type="button" aria-label="Escribir en el chat" aria-controls="quick-chat">✎</button></span><button data-key="r">R</button></div>
     <div class="dpad">
       <button data-key="up left"></button><button data-key="up">▲</button><button data-key="up right"></button>
       <button data-key="left">◀</button><span></span><button data-key="right">▶</button>
