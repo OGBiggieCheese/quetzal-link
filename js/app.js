@@ -4,6 +4,7 @@ import { AudioOut } from './media.js';
 import { celebrate } from './sparkle.js';
 import { tradeFx } from './swapfx.js';
 import { guide } from './arrow.js';
+import { openClub, addFame } from './club.js';
 import { createTeamReader } from './team.js';
 import { initInput, PAD_BUTTONS, configurePad, listenPad, savePad } from './input.js';
 import { HostRoom, GuestRoom } from './room.js';
@@ -36,6 +37,16 @@ function status(text, saved = false) {
   $('status').classList.toggle('saved', saved);
   $('status').textContent = text;
   $('status').hidden = !text;
+  // Mientras se carga, el primer Pokémon del equipo camina sobre el mensaje.
+  const loading = /^(Conectando|Recuperando|Cargando|Descargando|Entrando|Esperando a que (carguen|se libere))/.test(text);
+  $('status').classList.toggle('loading', loading);
+  if (!loading) return;
+  const walker = document.createElement('span');
+  walker.className = 'walker';
+  const buddy = localStorage.getItem('buddy');
+  if (buddy) walker.append(Object.assign(new Image(), { src: buddy, alt: '' }));
+  else walker.classList.add('ball');
+  $('status').prepend(walker);
 }
 
 // ---- Archivos ----
@@ -229,7 +240,7 @@ swipe($('side'));
 $('edge').addEventListener('pointerdown', (e) => e.currentTarget.setPointerCapture(e.pointerId));
 $('edge').onclick = (e) => { if (!e.detail) openDrawer(!drawerOpen()); }; // teclado
 document.addEventListener('pointerdown', (e) => {
-  if (drawerOpen() && !e.target.closest('#side, #edge, #menu, #battle, #sparkle, #game header')) openDrawer(false);
+  if (drawerOpen() && !e.target.closest('#side, #edge, #menu, #battle, #sparkle, #club, #game header')) openDrawer(false);
 });
 $('menu').onclick = () => openDrawer(!drawerOpen());
 
@@ -393,7 +404,28 @@ function drawTeams() {
   }));
 }
 
+// Se recuerda el primero del equipo para la pantalla de carga.
+let buddyDex = 0;
+function keepBuddy(lead) {
+  if (!lead || lead.dex === buddyDex) return;
+  const face = faceOf(lead, { full: true });
+  if (!face) return;
+  buddyDex = lead.dex;
+  localStorage.setItem('buddy', face);
+}
+
+const clubData = () => ({ names, teams, colorOf, faceOf, money });
+$('club-open').onclick = () => openClub(clubData(), 'card', watching);
+$('trainer').onclick = () => openClub(clubData(), 'card', watching);
+
 function showTeams(next) {
+  keepBuddy(next[mySeat]?.team?.[0]);
+  next.forEach((entry, seat) => {
+    const before = teams[seat]?.trainer?.badges;
+    if (before === undefined || entry?.trainer?.badges !== before + 1) return;
+    audio.jingle('badge');
+    notice(`🏅 ¡${names[seat]} ganó una medalla!`);
+  });
   next.forEach((entry, seat) => {
     if (seat !== mySeat && entry?.battle && !teams[seat]?.battle) alertBattle(seat);
   });
@@ -416,6 +448,12 @@ function alertRare(before, next) {
     const fresh = keys(entry, seat).filter((m) => !(now - rareSeen.get(m.key) < RARE_REPEAT_MS));
     keys(entry, seat).forEach((m) => rareSeen.set(m.key, now));
     if (!fresh.length) return;
+    // Al salón de la fama (la clave sin el asiento, que puede cambiar).
+    addFame(fresh.map((m) => ({
+      key: m.key.slice(m.key.indexOf('.') + 1),
+      who: names[seat], name: m.name, shiny: m.shiny, radiant: m.radiant,
+      image: faceOf(m, { shiny: m.shiny, full: true }),
+    })));
     const who = seat === mySeat ? 'en tu mapa' : `cerca de ${names[seat]}`;
     party(seat, fresh, who);
   });
@@ -726,6 +764,7 @@ const ui = {
     status(count ? 'Enviando el juego… espera antes de empezar.' : '');
   },
   lobby({ code, mode, names: list, host }) {
+    if (names.length && list.length > names.length) audio.jingle('join');
     names = list;
     show('lobby');
     $('lobby-code').textContent = code;
@@ -741,6 +780,7 @@ const ui = {
       .catch(() => status(`No se pudo guardar la copia de ${name}`));
   },
   start({ seat, names: list, groups, host }) {
+    if (names.length && list.length > names.length) audio.jingle('join');
     mySeat = seat;
     names = list;
     show('game');
@@ -769,6 +809,7 @@ const ui = {
   traded({ a, b, gift }) {
     const side = ({ who, mon }) => ({ who, name: mon?.name, image: mon ? faceOf(mon, { full: true }) : null });
     tradeFx({ anchor: $('main-screen'), a: side(a), b: side(b), gift });
+    audio.jingle(gift ? 'gift' : 'trade');
   },
   pings(next) {
     pings = next;
@@ -956,6 +997,19 @@ $('mute').onclick = () => {
   audio.unlock();
   audio.muted = !audio.muted;
   $('mute').textContent = audio.muted ? 'Sonido: no' : 'Sonido: sí';
+};
+// Los sonidos de los avisos se apagan sin quitar el del juego.
+function showAlertSounds() {
+  $('alert-sounds').textContent = audio.alerts ? 'Avisos: con sonido' : 'Avisos: sin sonido';
+}
+audio.alerts = localStorage.getItem('alert-sounds') !== '0';
+showAlertSounds();
+$('alert-sounds').onclick = () => {
+  audio.unlock();
+  audio.alerts = !audio.alerts;
+  localStorage.setItem('alert-sounds', audio.alerts ? '1' : '0');
+  showAlertSounds();
+  audio.jingle('join'); // si quedan encendidos, se oye una muestra
 };
 const storedVolume = Number(localStorage.getItem('volume') ?? 100);
 $('volume').value = Number.isFinite(storedVolume) ? storedVolume : 100;
