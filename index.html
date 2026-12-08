@@ -112,6 +112,7 @@
     <input type="range" id="volume" min="0" max="100" step="5" aria-label="Volumen" title="Volumen">
     <button id="shot" type="button">Captura</button>
     <button id="adjust" type="button">Controles</button>
+    <button id="pad-setup" type="button">Mando</button>
     <button id="share-game" type="button">Compartir sala</button>
     <button id="fullscreen" type="button">Pantalla completa</button>
     <select id="speed" title="Velocidad de la sala">
@@ -192,6 +193,16 @@
   </div>
   <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando. T = escribir en el chat, 1 a 6 = reacciones.</p>
 </main>
+
+<dialog id="pad">
+  <h2>Mando</h2>
+  <p id="pad-text"></p>
+  <div class="row">
+    <button id="pad-skip" type="button">Saltar este</button>
+    <button id="pad-reset" type="button">Volver a lo normal</button>
+    <button id="pad-close" type="button">Cerrar</button>
+  </div>
+</dialog>
 
 <dialog id="trade">
   <h2>Intercambio</h2>
