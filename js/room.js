@@ -75,7 +75,7 @@ const send = (conn, message) => {
 
 // Base común: estado visible de la sala y guardado de la partida propia.
 class Room {
-  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings, session, askJoin, trade }
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings, session, askJoin, trade, traded }
   constructor({ ui, name, save }) {
     this.ui = ui;
     this.name = cleanName(name);
@@ -992,7 +992,13 @@ export class HostRoom extends Room {
       this.say('Sala', `${offer.gift ? 'Donación cancelada' : 'Intercambio cancelado'}: ${reason}.`);
       return null;
     }
-    const mon = ({ seat, slot }) => this.readTeam?.(this.engine.wram(seat), this.engine.iwram(seat))?.team[slot]?.name || 'un Pokémon';
+    const entry = ({ seat, slot }) => this.readTeam?.(this.engine.wram(seat), this.engine.iwram(seat))?.team[slot];
+    const mon = (side) => entry(side)?.name || 'un Pokémon';
+    // Para la animación: qué sale de cada lado, leído antes de hacer el cambio.
+    const shown = (side) => ({ who: side.name, mon: { dex: entry(side)?.dex || 0, name: mon(side) } });
+    const news = { t: 'traded', gift: Boolean(offer.gift), a: shown(a), b: offer.gift ? { who: b.name } : shown(b) };
+    this.broadcast(news);
+    this.ui.traded(news);
     this.say('Sala', offer.gift
       ? `${a.name} donó ${mon(a)} a ${b.name}. Guarden los dos dentro del juego.`
       : `${a.name} dio ${mon(a)} y ${b.name} dio ${mon(b)}. Guarden los dos dentro del juego.`);
@@ -1248,6 +1254,9 @@ export class GuestRoom extends Room {
         break;
       case 'chat':
         this.ui.chat(message);
+        break;
+      case 'traded':
+        this.ui.traded(message);
         break;
       case 'ask':
         this.ui.ask(message.from);
