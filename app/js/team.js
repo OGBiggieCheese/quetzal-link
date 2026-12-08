@@ -32,7 +32,38 @@ function readTrainer(wram, iwram) {
   return { badges, money, hours, minutes };
 }
 
-const letters = (text) => Uint8Array.from(text, (c) =>
+// Los Pokémon salvajes que andan por el mapa son objetos del juego. El número
+// de su dibujo es la especie más 256; los shiny llevan además 5000 y los
+// radiantes 20000 (un radiante shiny, 25000).
+const OBJECTS = 0x38d10;      // 16 objetos de 36 bytes en la RAM externa
+const OBJECT_SIZE = 0x24;
+const WILD_FIRST = 190;       // identificadores que usan los salvajes
+const WILD_LAST = 208;
+const SHINY = 5000;
+const RADIANT = 20000;
+
+// Devuelve los salvajes del mapa que son shiny, radiantes o ambos.
+function findRare(wram, species) {
+  const found = [];
+  for (let i = 0; i < 16; i++) {
+    const at = OBJECTS + i * OBJECT_SIZE;
+    const local = wram[at + 8];
+    if (!(wram[at] & 1) || local < WILD_FIRST || local > WILD_LAST) continue;
+    const graphic = wram[at + 4] | (wram[at + 5] << 8);
+    const radiant = graphic >= RADIANT && graphic < RADIANT + 10000;
+    let base = radiant ? graphic - RADIANT : graphic;
+    const shiny = base >= SHINY && base < SHINY * 2;
+    if (shiny) base -= SHINY;
+    const number = base - 256;
+    if ((!shiny && !radiant) || number < 1 || number > 1100) continue;
+    // A partir de la novena generación la tabla de nombres va 308 puestos más allá.
+    const name = species(number > 905 ? number + 308 : number) || 'un Pokémon';
+    found.push({ key: `${wram[at + 10]}.${wram[at + 9]}.${local}.${graphic}`, name, shiny, radiant });
+  }
+  return found;
+}
+
+const letters = (text) =>Uint8Array.from(text, (c) =>
   c >= 'a' ? 0xd5 + c.charCodeAt(0) - 97 : 0xbb + c.charCodeAt(0) - 65);
 
 const EXTRA = { 0x00: ' ', 0x1b: 'é', 0x2d: '&', 0xab: '!', 0xac: '?', 0xad: '.', 0xae: '-', 0xb4: '’', 0xb5: '♂', 0xb6: '♀', 0xf2: 'ö' };
@@ -90,6 +121,7 @@ export function createTeamReader(rom) {
       // El primer número de cada Pokémon lo identifica aunque cambie de puesto.
       team.push({ id: view.getUint32(base, true), dex: id, name: nick || kind, species: kind, level, hp, max });
     }
-    return { team, battle: (iwram[IN_BATTLE] & 2) !== 0, trainer: readTrainer(wram, iwram) };
+    const battle = (iwram[IN_BATTLE] & 2) !== 0;
+    return { team, battle, trainer: readTrainer(wram, iwram), rare: battle ? [] : findRare(wram, species) };
   };
 }

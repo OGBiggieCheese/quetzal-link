@@ -163,6 +163,11 @@
 
   <aside id="panel" hidden>
     <button id="panel-close" type="button" aria-label="Cerrar">✕</button>
+    <div id="trade-section" hidden>
+      <h2>Intercambio</h2>
+      <p class="hint">Sin cable ni menús: los dos caminando por el mapa.</p>
+      <div id="trade-buttons" class="row"></div>
+    </div>
     <h2>Cable</h2>
     <p class="hint">Antes de cambiarlo, salgan del multijugador dentro del juego.</p>
     <p id="cable-state"></p>
@@ -187,6 +192,16 @@
   </div>
   <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando. T = escribir en el chat, 1 a 6 = reacciones.</p>
 </main>
+
+<dialog id="trade">
+  <h2>Intercambio</h2>
+  <p id="trade-text"></p>
+  <div id="trade-list"></div>
+  <div class="row">
+    <button id="trade-yes" type="button">Intercambiar</button>
+    <button id="trade-no" type="button">Cancelar</button>
+  </div>
+</dialog>
 
 <dialog id="summary">
   <h2>Resumen de la sesión</h2>

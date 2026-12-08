@@ -1,4 +1,7 @@
 // Envoltorio del motor WASM: de 1 a 4 consolas unidas por un cable virtual.
+// Todos los equipos de una sala necesitan la misma: se sube con cada cambio que
+// afecte a la emulación o a los mensajes.
+export const PROTOCOL = 4;
 export const FPS = 59.7275;
 export const WIDTH = 240;
 export const HEIGHT = 160;
@@ -146,8 +149,13 @@ export class Engine {
       if (state.length) load(state, (ptr) => M._mgs_load_state_bytes(seat, ptr, state.length));
     });
     this.setCable(this.groups);
+    // El estado del cable solo se repone si en ese cable había una conexión ya
+    // establecida. Reponerlo sin ella dejaba el cable inservible: al reconectar,
+    // el coop esperaba para siempre. Solo con el enlace establecido el líder
+    // activa la interrupción del temporizador 3 (bit 6 de IE, byte 0x600 del estado).
+    const inUse = (group) => parts.some(({ state }, seat) => this.groups[seat] === group && state[0x600] & 0x40);
     parts.forEach(({ link }, seat) => {
-      if (link.length) load(link, (ptr) => M._mgs_load_link(seat, ptr, link.length));
+      if (link.length && inUse(this.groups[seat])) load(link, (ptr) => M._mgs_load_link(seat, ptr, link.length));
     });
   }
 
