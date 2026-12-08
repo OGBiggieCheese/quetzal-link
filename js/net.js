@@ -7,7 +7,7 @@ export const KEYS = 2;
 export const VIDEO = 3;
 export const AUDIO = 4;
 
-export const RECORD = 10; // bytes por fotograma: 4 teclas de 16 bits, marcas y relleno
+export const RECORD = 10; // bytes por fotograma: 4 teclas de 16 bits, marcas e intercambio
 export const SPEEDS = [1, 2, 4];
 const CABLE_CHANGE = 0x10;
 const BACKLOG_LIMIT = 64 * 1024;
@@ -55,8 +55,10 @@ function packet(type, byte1, header, payload) {
 
 // ---- Fotogramas (anfitrión → invitados, modo A) ----
 const RESYNC = 0x80;
+// Un intercambio en un byte: 0 = ninguno; si no, qué pareja y qué dos puestos.
+const PAIRS = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
 
-export function makeRecord(keys, speedIndex, cable, resync) {
+export function makeRecord(keys, speedIndex, cable, resync, trade) {
   const record = new Uint8Array(RECORD);
   const view = new DataView(record.buffer);
   for (let i = 0; i < 4; i++) view.setUint16(i * 2, keys[i] || 0, true);
@@ -64,7 +66,19 @@ export function makeRecord(keys, speedIndex, cable, resync) {
   if (cable) flags |= CABLE_CHANGE | cable.reduce((bits, group, i) => bits | ((group & 1) << i), 0);
   if (resync) flags |= RESYNC; // alguien vuelve: todos recargan en este fotograma
   record[8] = flags;
+  if (trade) {
+    const [low, high] = trade.a.seat < trade.b.seat ? [trade.a, trade.b] : [trade.b, trade.a];
+    const pair = PAIRS.findIndex(([x, y]) => x === low.seat && y === high.seat);
+    record[9] = 1 + pair * 36 + low.slot * 6 + high.slot;
+  }
   return record;
+}
+
+function readTrade(byte) {
+  if (!byte) return null;
+  const value = byte - 1;
+  const [a, b] = PAIRS[Math.floor(value / 36)];
+  return { a: { seat: a, slot: Math.floor(value / 6) % 6 }, b: { seat: b, slot: value % 6 } };
 }
 
 export function readRecord(record, count) {
@@ -74,6 +88,7 @@ export function readRecord(record, count) {
     keys: [0, 1, 2, 3].map((i) => view.getUint16(i * 2, true)),
     speed: SPEEDS[(flags >> 5) & 3] || 1,
     resync: Boolean(flags & RESYNC),
+    trade: readTrade(record[9]),
     cable: flags & CABLE_CHANGE ? Array.from({ length: count }, (_, i) => (flags >> i) & 1) : null,
   };
 }

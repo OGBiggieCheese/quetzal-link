@@ -393,18 +393,46 @@ function showTeams(next) {
   next.forEach((entry, seat) => {
     if (seat !== mySeat && entry?.battle && !teams[seat]?.battle) alertBattle(seat);
   });
+  alertRare(teams, next);
   teams = next;
   countSession(next);
   drawTeams();
 }
 
+// Cada shiny o radiante se avisa una vez. Si desaparece un momento (un combate,
+// cambiar de pantalla) y vuelve antes de dos minutos, no se repite.
+const RARE_REPEAT_MS = 120000;
+const rareSeen = new Map();
+const rareKind = (m) => (m.shiny && m.radiant ? 'Shiny radiante' : m.radiant ? 'Radiante' : 'Shiny');
+function alertRare(before, next) {
+  const now = Date.now();
+  const keys = (entry, seat) => (entry?.rare || []).map((m) => ({ ...m, key: `${seat}.${m.key}` }));
+  before.forEach((entry, seat) => keys(entry, seat).forEach((m) => rareSeen.set(m.key, now)));
+  next.forEach((entry, seat) => {
+    const fresh = keys(entry, seat).filter((m) => !(now - rareSeen.get(m.key) < RARE_REPEAT_MS));
+    keys(entry, seat).forEach((m) => rareSeen.set(m.key, now));
+    if (!fresh.length) return;
+    const who = seat === mySeat ? 'en tu mapa' : `cerca de ${names[seat]}`;
+    const list = fresh.map((m) => `${rareKind(m)}: ${m.name}`).join(', ');
+    showAlert(seat, `✨ ¡${list}! (${who})`, 10000, true);
+    navigator.vibrate?.([120, 80, 120]);
+  });
+}
+
 function alertBattle(seat) {
+  showAlert(seat, `⚔ ${names[seat]} en combate · ver`, 6000, false);
+}
+
+// El aviso de shiny manda: uno de combate no lo tapa mientras siga en pantalla.
+function showAlert(seat, text, ms, shiny) {
   const toast = $('battle');
-  toast.textContent = `⚔ ${names[seat]} en combate · ver`;
+  if (!shiny && !toast.hidden && toast.classList.contains('shiny')) return;
+  toast.textContent = text;
+  toast.classList.toggle('shiny', shiny);
   toast.hidden = false;
   toast.onclick = () => { watch(seat); toast.hidden = true; };
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
+  toast.timer = setTimeout(() => { toast.hidden = true; }, ms);
 }
 
 // ---- Mensajes sobre la pantalla ----
@@ -517,9 +545,87 @@ window.addEventListener('keydown', (e) => {
   if (/^(Digit|Numpad)[1-6]$/.test(e.code)) react(REACTIONS[Number(e.code.slice(-1)) - 1]);
 });
 
+// ---- Intercambio desde la web ----
+
+const monText = (mon) => (mon ? `${mon.name} (Nv ${mon.level})` : 'un Pokémon');
+const monById = (seat, id) => teams[seat]?.team.find((mon) => mon.id === id);
+
+function drawTradeButtons() {
+  $('trade-section').hidden = names.length < 2;
+  $('trade-buttons').replaceChildren(...names.map((name, seat) => {
+    if (seat === mySeat) return null;
+    const button = Object.assign(document.createElement('button'), { type: 'button', textContent: `Cambiar con ${name}` });
+    button.onclick = () => offerTrade(seat);
+    return button;
+  }).filter(Boolean));
+}
+
+// Una sola ventana para los tres pasos. Sin `pick` ni `yes`, solo se puede cancelar.
+function tradeWindow({ text, pick, yes, no }) {
+  const box = $('trade');
+  $('trade-text').textContent = text;
+  $('trade-list').replaceChildren(...(pick ? teams[mySeat].team : []).map((mon) => {
+    const button = Object.assign(document.createElement('button'), { type: 'button' });
+    const face = faceOf(mon);
+    if (face) button.append(Object.assign(new Image(), { src: face, alt: '' }));
+    button.append(monText(mon));
+    button.onclick = () => { box.close(); pick(mon); };
+    return button;
+  }));
+  $('trade-yes').hidden = !yes;
+  $('trade-yes').onclick = () => { box.close(); yes(); };
+  $('trade-no').onclick = () => { box.close(); no(); };
+  if (!box.open) box.show();
+  // Que las teclas del juego no pulsen un botón sin querer.
+  document.activeElement?.blur();
+}
+
+function notice(text) {
+  status(text);
+  setTimeout(() => status(''), 4000);
+}
+
+function offerTrade(seat) {
+  if (!teams[mySeat]?.team) { notice('Todavía no se puede leer tu equipo'); return; }
+  $('panel').hidden = true;
+  tradeWindow({
+    text: `¿Qué Pokémon le das a ${names[seat]}?`,
+    pick: (mine) => {
+      room.trade({ step: 'offer', with: seat, id: mine.id });
+      notice(`Oferta enviada. Esperando a ${names[seat]}…`);
+    },
+    no: () => {},
+  });
+}
+
+function onTrade({ step, from, id, give }) {
+  const no = () => room.trade({ step: 'no', with: from });
+  if (step === 'offer') {
+    if (!teams[mySeat]?.team) { no(); return; }
+    tradeWindow({
+      text: `${names[from]} te ofrece ${monText(monById(from, id))}. ¿Qué le das a cambio?`,
+      pick: (mine) => {
+        room.trade({ step: 'answer', with: from, id, give: mine.id });
+        notice(`Esperando a que ${names[from]} confirme…`);
+      },
+      no,
+    });
+  } else if (step === 'answer') {
+    tradeWindow({
+      text: `${names[from]} da ${monText(monById(from, give))} a cambio de tu ${monText(monById(mySeat, id))}. ¿Hacer el intercambio?`,
+      yes: () => room.trade({ step: 'confirm', with: from }),
+      no,
+    });
+  } else {
+    $('trade').close();
+    notice(`El intercambio con ${names[from]} se canceló`);
+  }
+}
+
 // ---- Cable ----
 
 function drawCable(groups) {
+  drawTradeButtons();
   if (names.length < 2) {
     $('cable-state').textContent = 'Juegas solo: no hay cable.';
     $('cable-buttons').replaceChildren();
@@ -579,6 +685,7 @@ const ui = {
     show('game');
     loadEmotes().catch(() => {}); // para ver como imagen los que manden los demás
     teams = [];
+    $('trade').close();
     startTally(room.code);
     buildScreens(list.length);
     watch(seat);
@@ -597,6 +704,7 @@ const ui = {
   audio: (pcm, rate, channels) => audio.play(pcm, rate, channels),
   cable: drawCable,
   teams: showTeams,
+  trade: onTrade,
   pings(next) {
     pings = next;
     drawLobbyPings();
@@ -628,8 +736,9 @@ const ui = {
     $('ask-no').onclick = () => { room.link({ req: 'decline', with: from }); $('ask').hidden = true; };
   },
   status,
-  stats({ fps, ping, behind }) {
+  stats({ fps, ping, behind, slowed }) {
     const parts = [`${fps} fps`];
+    if (slowed) parts.push(`a x${slowed.speed.toFixed(1)}: ${slowed.by} no da más`);
     if (behind > 10) parts.push(`atrasado ${behind}`);
     $('stats').textContent = parts.join(' · ');
     if (ping !== null) $('stats').append(' · ', Object.assign(document.createElement('span'), { textContent: `ping ${ping} ms`, className: `ping-${pingLevel(ping)}` }));
@@ -656,6 +765,9 @@ const ui = {
 };
 
 // ---- Botones ----
+
+$('share-rom').checked = localStorage.getItem('share-rom') === '1';
+$('share-rom').addEventListener('change', (e) => localStorage.setItem('share-rom', e.target.checked ? '1' : '0'));
 
 async function enter(create, previous) {
   audio.unlock();

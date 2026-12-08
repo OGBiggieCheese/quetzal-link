@@ -141,6 +141,17 @@ export function isBlank(bytes) {
   return !bytes || bytes.every((b) => b === 0xff) || bytes.every((b) => b === 0);
 }
 
+// El juego numera cada guardado (al final de cada sector): el mayor es el más nuevo.
+export function saveNumber(bytes) {
+  if (!bytes) return 0;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let newest = 0;
+  for (let at = 0; at + 0x1000 <= bytes.length; at += 0x1000) {
+    if (view.getUint32(at + 0xff8, true) === 0x08012025) newest = Math.max(newest, view.getUint32(at + 0xffc, true));
+  }
+  return newest;
+}
+
 // FNV-1a: sirve para comprobar que todos usan la misma ROM.
 // (crypto.subtle no existe al abrir por http desde la red local.)
 export function fingerprint(bytes) {

@@ -6,12 +6,13 @@
 //
 // Lo urgente (teclas, fotogramas, imagen, sonido) va por el canal rápido de
 // net.js; lo que no puede perderse (partidas, chat, cable) por el de PeerJS.
-import { Engine, FPS, loadEngine } from './engine.js';
+import { Engine, FPS, PROTOCOL, loadEngine } from './engine.js';
 import { startTicker, FrameEncoder } from './media.js';
 import { readKeys } from './input.js';
-import { sameBytes, isBlank, fingerprint } from './store.js';
+import { sameBytes, isBlank, fingerprint, saveNumber } from './store.js';
 import * as net from './net.js';
 import { createTeamReader } from './team.js';
+import { findSlot, checkTrade, swapMons } from './trade.js';
 
 const PREFIX = 'quetzal-link-2-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -30,6 +31,12 @@ const LOAD_TIMEOUT_MS = 60000;
 const SILENCE_MS = 8000;     // sin noticias: el invitado reconecta (en B, además se libera su plaza)
 const RETRIES = 200;         // unos 15 minutos: da tiempo a que el anfitrión reabra
 const THUMB_EVERY = 8;
+// Velocidad x2 y x4 (x1 no pasa por nada de esto).
+const LOAD = 0.85;           // parte del tiempo que un equipo puede dedicar a emular
+const PACE_EVERY_MS = 500;   // cada cuánto un invitado informa y el anfitrión ajusta
+const PACE_STALE_MS = 2000;  // informe más viejo que esto: no cuenta
+const BEHIND_LIMIT = 40;     // fotogramas pendientes: ese equipo no está llegando
+const FAST_CUSHION = 8;      // fotogramas de reserva del invitado contra la red
 
 const randomCode = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => ALPHABET[b % ALPHABET.length]).join('');
@@ -39,6 +46,8 @@ const toBytes = (data) => (data ? new Uint8Array(data.buffer ? data.buffer.slice
 const gzip = async (bytes, Stream = CompressionStream) =>
   new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new Stream('gzip'))).arrayBuffer());
 const gunzip = (data) => gzip(toBytes(data), DecompressionStream);
+
+const OLD_PAGE = 'Tenéis versiones distintas de la página. Recargad todos, anfitrión incluido.';
 
 const cleanName = (name) => String(name || '').trim().slice(0, 16) || 'Jugador';
 
@@ -65,7 +74,7 @@ const send = (conn, message) => {
 
 // Base común: estado visible de la sala y guardado de la partida propia.
 class Room {
-  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings, session, askJoin }
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings, session, askJoin, trade }
   constructor({ ui, name, save }) {
     this.ui = ui;
     this.name = cleanName(name);
@@ -107,18 +116,48 @@ class Room {
     return true;
   }
 
+  // La consola arranca con la partida que tiene la sala, que puede no ser la
+  // guardada en este equipo. Solo se copia aquí si es más nueva; si no, la de
+  // este equipo se conserva hasta que se guarde dentro del juego.
+  adoptSave(consoleSave) {
+    const mine = this.mySave;
+    this.lastSave = consoleSave;
+    this.pendingSave = null;
+    if (!consoleSave || isBlank(consoleSave) || sameBytes(consoleSave, mine)) return;
+    if (saveNumber(consoleSave) > saveNumber(mine)) {
+      this.mySave = consoleSave;
+      this.ui.save(consoleSave);
+    } else {
+      this.ui.chat({ from: 'Sala', text: 'La partida de esta sala no es la más nueva de tu equipo: la tuya se conserva hasta que guardes dentro del juego.' });
+    }
+  }
+
   // Un fotograma idéntico en todos los equipos que emulan.
-  step({ keys, speed, cable, resync }) {
+  step({ keys, speed, cable, resync, trade }) {
     if (resync && this.frames + 1 !== this.skipResync) {
       const parts = this.engine.snapshot();
       this.snapshotTaken = { parts, groups: this.engine.groups.slice(), held: this.engine.held };
       this.engine.restore(parts);
     }
     if (cable) this.engine.setCable(cable);
+    if (trade) swapMons(this.engine, trade.a, trade.b);
+    const before = performance.now();
     this.engine.runFrame(keys);
+    const took = performance.now() - before;
+    this.cost = this.cost ? this.cost * 0.97 + took * 0.03 : took;
     // Al acelerar, el reloj del cartucho sigue avanzando a tiempo real.
     if (speed > 1) this.engine.holdClock(Math.round(FRAME_MS * (1 - 1 / speed)));
     this.frames++;
+  }
+
+  // Velocidad máxima que este equipo puede emular sin ahogarse.
+  capacity() {
+    return this.cost ? (LOAD * FRAME_MS) / this.cost : 1;
+  }
+
+  // El sonido se reproduce tan rápido como va el juego.
+  playRate(seat, tempo) {
+    return Math.round(this.engine.audioRate(seat) * tempo);
   }
 
   // Copia inmediata, para antes de salir.
@@ -147,6 +186,9 @@ export class HostRoom extends Room {
     this.queues = [[], [], [], []];
     this.cableChange = null;
     this.speedIndex = 0;
+    this.tempo = 1;             // velocidad real, la que aguantan todos
+    this.pacedAt = 0;
+    this.limitedBy = '';
     this.accumulator = 0;
     this.last = 0;
     this.history = new Array(HISTORY);
@@ -222,7 +264,7 @@ export class HostRoom extends Room {
     this.readTeam = createTeamReader(this.rom);
     this.teamsSent = '';
     this.saves = session.parts.map((p) => p.save);
-    this.mySave = this.lastSave = this.saves[0];
+    this.adoptSave(this.engine.exportSave(0));
     this.encoders = this.names.map(() => new FrameEncoder());
     this.frames = this.statsFrames = this.floor = session.frame;
     this.guests = this.names.slice(1).map((name, i) => this.newGuest({ name, save: this.saves[i + 1], seat: i + 1, gone: true }));
@@ -260,7 +302,7 @@ export class HostRoom extends Room {
 
   publishLobby() {
     this.names = [this.name, ...this.guests.map((g) => g.name)];
-    const message = { t: 'lobby', mode: this.mode, names: this.names };
+    const message = { t: 'lobby', v: PROTOCOL, mode: this.mode, names: this.names };
     this.broadcast(message);
     this.ui.lobby({ ...message, code: this.code, host: true });
   }
@@ -307,6 +349,11 @@ export class HostRoom extends Room {
     switch (message.t) {
       case 'ready':
         guest.ready = true;
+        // Tardó tanto que se le dio por perdido: sigue desde donde arrancó.
+        if (guest.gone) {
+          guest.gone = false;
+          this.say('Sala', `${guest.name} volvió`);
+        }
         this.runWhenReady();
         break;
       case 'failed':
@@ -315,6 +362,11 @@ export class HostRoom extends Room {
         break;
       case 'view':
         guest.view = message.seat | 0;
+        break;
+      case 'pace':
+        guest.capacity = Number(message.capacity) || 1;
+        guest.behind = message.behind | 0;
+        guest.pacedAt = performance.now();
         break;
       case 'ping':
         if (Number.isFinite(message.rtt)) guest.ping = message.rtt;
@@ -325,6 +377,9 @@ export class HostRoom extends Room {
         break;
       case 'link':
         this.onLinkRequest(guest.seat, message);
+        break;
+      case 'trade':
+        this.onTrade(guest.seat, message);
         break;
       default:
         break;
@@ -374,6 +429,10 @@ export class HostRoom extends Room {
   }
 
   onJoin(conn, message, link) {
+    if (message.v !== PROTOCOL) {
+      this.reject(conn, OLD_PAGE);
+      return;
+    }
     const name = cleanName(message.name);
     const save = toBytes(message.save);
     if (save && save.length > MAX_SAVE) {
@@ -387,7 +446,7 @@ export class HostRoom extends Room {
         this.sendRom(conn, String(message.token || conn.peer), from);
         return;
       }
-      this.reject(conn, 'Necesitas exactamente la misma ROM que el anfitrión');
+      this.reject(conn, 'Necesitas la misma ROM que el anfitrión, o que él active «Enviar mi juego»');
       return;
     }
     this.sent(conn);
@@ -522,10 +581,15 @@ export class HostRoom extends Room {
     const names = [...this.names, join.name];
     const empty = new Uint8Array(0);
     let photo;
+    let plugged;
     try {
+      const parts = this.engine.snapshot();
+      // Se enchufa solo si estaban todos juntos y nadie tiene el enlace abierto
+      // (bit 7 de IE, byte 0x600 del estado). Si no, no se toca el cable en uso.
+      plugged = this.engine.groups.every((g) => g === 0) && !parts.some((p) => p.state[0x600] & 0x80);
       photo = {
-        parts: [...this.engine.snapshot(), { save: join.save || empty, state: empty, link: empty }],
-        groups: [...this.engine.groups, -1], // sin cable: no corta el que ya esté en uso
+        parts: [...parts, { save: join.save || empty, state: empty, link: empty }],
+        groups: [...this.engine.groups, plugged ? 0 : -1],
         held: this.engine.held,
         rtc: this.rtc,
       };
@@ -559,7 +623,9 @@ export class HostRoom extends Room {
     else await this.sendState(present, photo, this.frames);
     this.ui.start({ seat: 0, names: this.names, mode: this.mode, groups: this.groups, host: true });
     this.building = false;
-    this.say('Sala', `${join.name} se unió. Para incluirle en el cable, usen "Conectar a todos".`);
+    this.say('Sala', plugged
+      ? `${join.name} se unió y ya está en el cable.`
+      : `${join.name} se unió SIN CABLE porque estaba en uso. Al terminar, pulsen «Conectar a todos».`);
     this.ui.status('Esperando a que carguen los demás…');
     this.loadTimer = setTimeout(() => {
       for (const g of this.guests) if (!g.ready) this.onLeave(g.conn);
@@ -601,6 +667,7 @@ export class HostRoom extends Room {
   startMessage(guest) {
     return {
       t: 'start',
+      v: PROTOCOL,
       mode: this.mode,
       seat: guest.seat,
       names: this.names,
@@ -645,9 +712,38 @@ export class HostRoom extends Room {
     this.stopTicker = startTicker(() => this.tick());
   }
 
+  // La velocidad pedida, recortada a lo que puede el equipo más lento. Baja
+  // deprisa y sube despacio para que no vaya a saltos.
+  adjustTempo(now) {
+    const asked = net.SPEEDS[this.speedIndex];
+    if (asked === 1) {
+      this.tempo = 1;
+      this.limitedBy = '';
+      return;
+    }
+    if (now - this.pacedAt < PACE_EVERY_MS) return;
+    this.pacedAt = now;
+    let limit = this.capacity();
+    let who = this.name;
+    for (const g of this.guests) {
+      if (g.gone || !g.ready || !(now - g.pacedAt < PACE_STALE_MS)) continue;
+      // En modo B el invitado no emula: no limita.
+      if (this.mode !== 'inputs') continue;
+      const can = g.behind > BEHIND_LIMIT ? Math.min(g.capacity, this.tempo * 0.8) : g.capacity;
+      if (can < limit) {
+        limit = can;
+        who = g.name;
+      }
+    }
+    const target = Math.max(1, Math.min(asked, limit));
+    this.tempo += (target - this.tempo) * (target < this.tempo ? 0.6 : 0.3);
+    this.limitedBy = limit < asked * 0.92 ? who : '';
+  }
+
   tick() {
     const now = performance.now();
-    const stepMs = FRAME_MS / net.SPEEDS[this.speedIndex];
+    this.adjustTempo(now);
+    const stepMs = FRAME_MS / this.tempo;
     this.accumulator = Math.min(this.accumulator + now - this.last, stepMs * 6);
     this.last = now;
     let ran = 0;
@@ -673,7 +769,8 @@ export class HostRoom extends Room {
         }
       }
     }
-    this.countFrame(now, { ping: null });
+    const slowed = this.limitedBy ? { speed: this.tempo, by: this.limitedBy } : null;
+    this.countFrame(now, { ping: null, slowed });
   }
 
   // El anfitrión lee los equipos y los reparte: sirve igual en los dos modos.
@@ -693,15 +790,17 @@ export class HostRoom extends Room {
     this.keys[0] = readKeys();
     for (let i = 1; i < this.engine.count; i++) if (this.queues[i].length) this.keys[i] = this.queues[i].shift();
     const joining = this.rejoining.splice(0);
-    const record = net.makeRecord(this.keys, this.speedIndex, this.cableChange, joining.length > 0);
+    const trade = this.takeTrade();
+    const record = net.makeRecord(this.keys, this.speedIndex, this.cableChange, joining.length > 0, trade);
     this.cableChange = null;
     this.step(net.readRecord(record, this.engine.count));
+    if (trade) this.publishTeams();
     this.history[this.frames % HISTORY] = record;
     if (joining.length) {
       this.sendState(joining, this.snapshotTaken, this.frames - 1)
         .catch(() => joining.forEach((g) => this.reject(g.conn, 'No se pudo enviar la partida')));
     }
-    this.ui.audio(this.engine.audio(0), this.engine.audioRate(0), 2);
+    this.ui.audio(this.engine.audio(0), this.playRate(0, this.tempo), 2);
     if (this.mode === 'video') this.sendAudio();
     else if (this.frames % HASH_EVERY === 0) this.broadcast({ t: 'hash', n: this.frames, h: this.engine.hash() });
   }
@@ -731,7 +830,7 @@ export class HostRoom extends Room {
       const pcm = new Int16Array(chunks.reduce((total, c) => total + c.length, 0));
       chunks.reduce((offset, c) => { pcm.set(c, offset); return offset + c.length; }, 0);
       chunks.length = 0;
-      net.sendPacket(g.link, net.packAudio(++this.sequence, this.engine.audioRate(g.seat), pcm));
+      net.sendPacket(g.link, net.packAudio(++this.sequence, this.playRate(g.seat, this.tempo), pcm));
     }
   }
 
@@ -841,6 +940,58 @@ export class HostRoom extends Room {
     }
   }
 
+  // Intercambio desde la web. A ofrece un Pokémon (offer), B elige el suyo
+  // (answer) y A lo confirma (confirm). El anfitrión comprueba cada paso.
+  trade(request) {
+    this.onTrade(0, request);
+  }
+
+  onTrade(from, request) {
+    if (!this.started) return;
+    const to = request.with | 0;
+    if (to === from || to < 0 || to >= this.engine.count) return;
+    const offer = this.tradeOffer;
+    const answers = offer && offer.from === to && offer.to === from && offer.id === request.id;
+    if (request.step === 'offer') {
+      this.tradeOffer = { from, to, id: request.id >>> 0 };
+      this.tellTrade(to, { step: 'offer', from, id: this.tradeOffer.id });
+    } else if (request.step === 'answer' && answers) {
+      offer.give = request.give >>> 0;
+      this.tellTrade(to, { step: 'answer', from, id: offer.id, give: offer.give });
+    } else if (request.step === 'confirm' && offer?.from === from && offer.to === to && offer.give !== undefined) {
+      this.tradeOffer = null;
+      this.tradeReady = offer;
+    } else {
+      // «no», o una respuesta a una oferta que ya no vale.
+      if (offer && [offer.from, offer.to].includes(from)) this.tradeOffer = null;
+      this.tellTrade(to, { step: 'no', from });
+    }
+  }
+
+  tellTrade(seat, message) {
+    if (seat === 0) this.ui.trade(message);
+    else send(this.guests[seat - 1]?.conn, { t: 'trade', ...message });
+  }
+
+  // Se comprueba justo antes del fotograma que lo aplica: la memoria que se mira
+  // es la misma sobre la que todos van a hacer el cambio.
+  takeTrade() {
+    const offer = this.tradeReady;
+    if (!offer) return null;
+    this.tradeReady = null;
+    const side = (seat, id) => ({ seat, slot: findSlot(this.engine, seat, id), name: this.names[seat] });
+    const a = side(offer.from, offer.id);
+    const b = side(offer.to, offer.give);
+    const reason = checkTrade(this.engine, a, b);
+    if (reason) {
+      this.say('Sala', `Intercambio cancelado: ${reason}.`);
+      return null;
+    }
+    const mon = ({ seat, slot }) => this.readTeam?.(this.engine.wram(seat), this.engine.iwram(seat))?.team[slot]?.name || 'un Pokémon';
+    this.say('Sala', `${a.name} dio ${mon(a)} y ${b.name} dio ${mon(b)}. Guarden los dos dentro del juego.`);
+    return { a, b };
+  }
+
   // El cambio viaja dentro del siguiente fotograma: todos lo aplican a la vez.
   applyCable(groups, notice) {
     this.groups = groups;
@@ -881,6 +1032,9 @@ export class GuestRoom extends Room {
     this.accumulator = 0;
     this.last = 0;
     this.speed = 1;
+    this.tempo = 1;            // ritmo al que de verdad se reproduce
+    this.arrivals = [];        // para medir a qué ritmo llegan los fotogramas
+    this.reportedAt = 0;
     this.slowSince = 0;
     this.myHashes = new Map();
     this.hostHashes = new Map();
@@ -941,11 +1095,12 @@ export class GuestRoom extends Room {
   sendJoin() {
     send(this.conn, {
       t: 'join',
+      v: PROTOCOL,
       name: this.name,
       romHash: this.romHash,
       save: this.mySave ? this.mySave.slice().buffer : null,
       token: this.token,
-      have: this.engine?.count ? this.received : null,
+      have: this.engine?.count && !this.broken ? this.received : null,
       romGot: this.incoming ? { hash: this.incoming.hash, got: this.incoming.got } : null,
     });
   }
@@ -1025,6 +1180,11 @@ export class GuestRoom extends Room {
   onMessage(message) {
     if (!message || typeof message !== 'object') return;
     this.heardAt = performance.now();
+    if ((message.t === 'lobby' || message.t === 'start') && message.v !== PROTOCOL) {
+      this.closed = true;
+      this.ui.status(OLD_PAGE);
+      return;
+    }
     switch (message.t) {
       case 'waiting':
         this.resumed = true;
@@ -1084,6 +1244,9 @@ export class GuestRoom extends Room {
         break;
       case 'ask':
         this.ui.ask(message.from);
+        break;
+      case 'trade':
+        this.ui.trade(message);
         break;
       case 'pong':
         this.ping = Math.round(performance.now() - message.at);
@@ -1152,6 +1315,7 @@ export class GuestRoom extends Room {
         engine.boot(this.rom, { parts, groups: resume.groups, held: resume.held, rtc: message.rtc });
         this.frames = this.statsFrames = this.received = resume.frame;
         this.skipResync = resume.frame + 1; // la copia ya es de ese punto
+        this.adoptSave(engine.exportSave(this.seat));
       } else {
         engine.start(this.names.length, this.rom, message.saves.map(toBytes), message.rtc);
       }
@@ -1179,6 +1343,10 @@ export class GuestRoom extends Room {
     }
     if (this.mode === 'inputs' && this.engine && !this.broken) {
       this.runQueued(now);
+      if (now - this.reportedAt >= PACE_EVERY_MS) {
+        this.reportedAt = now;
+        send(this.conn, { t: 'pace', capacity: this.capacity(), behind: this.queue.length });
+      }
       if (now - this.savedAt > SAVE_EVERY_MS) {
         this.savedAt = now;
         this.keepSave(this.engine.exportSave(this.seat));
@@ -1190,12 +1358,36 @@ export class GuestRoom extends Room {
 
   // Ritmo constante con un pequeño colchón contra los saltos de la red; si se
   // acumulan fotogramas, se ejecutan varios seguidos para alcanzar al anfitrión.
+  // A x2 y x4 el anfitrión puede ir más despacio de lo pedido (por un equipo
+  // lento). Se copia el ritmo al que llegan los fotogramas y se corrige según
+  // la reserva, para no vaciarla ni acumular retraso.
+  followTempo(now) {
+    if (this.speed === 1) {
+      this.arrivals.length = 0;
+      this.tempo = 1;
+      return;
+    }
+    const seen = this.arrivals;
+    if (!seen.length || now - seen[seen.length - 1].at >= 100) {
+      seen.push({ at: now, count: this.received });
+      if (seen.length > 11) seen.shift();
+    }
+    const span = now - seen[0].at;
+    if (span < 300) return;
+    const arriving = ((this.received - seen[0].count) * FRAME_MS) / span;
+    const spare = (this.queue.length - FAST_CUSHION) / (FAST_CUSHION * 2);
+    const target = Math.max(1, Math.min(this.speed, arriving)) * (1 + Math.max(-0.2, Math.min(0.4, spare)));
+    this.tempo += (target - this.tempo) * 0.05;
+  }
+
   runQueued(now) {
     if (this.queue.length) this.speed = net.readRecord(this.queue[0], this.engine.count).speed;
-    const stepMs = FRAME_MS / this.speed;
+    this.followTempo(now);
+    const stepMs = FRAME_MS / this.tempo;
     this.accumulator = Math.min(this.accumulator + now - this.last, stepMs * 3);
     const start = performance.now();
-    const cushion = 3 * this.speed;
+    // Por encima de la reserva se ejecuta de golpe para alcanzar al anfitrión.
+    const cushion = this.speed === 1 ? 3 : FAST_CUSHION * 3;
     let ran = 0;
     while (this.queue.length && ran < 12 && performance.now() - start < 30) {
       const paced = this.accumulator >= stepMs;
@@ -1203,7 +1395,7 @@ export class GuestRoom extends Room {
       if (paced) this.accumulator -= stepMs;
       this.step(net.readRecord(this.queue.shift(), this.engine.count));
       ran++;
-      this.ui.audio(this.engine.audio(this.seat), this.engine.audioRate(this.seat), 2);
+      this.ui.audio(this.engine.audio(this.seat), this.playRate(this.seat, this.tempo), 2);
       if (this.frames % HASH_EVERY === 0) {
         this.myHashes.set(this.frames, this.engine.hash());
         this.checkHash(this.frames);
@@ -1231,7 +1423,13 @@ export class GuestRoom extends Room {
     if (!this.myHashes.has(n) || !this.hostHashes.has(n)) return;
     if (this.myHashes.get(n) !== this.hostHashes.get(n)) {
       this.broken = true;
-      this.ui.status('Tu juego se desincronizó. Guardad dentro del juego y cread una sala nueva.');
+      this.repairs = (this.repairs || 0) + 1;
+      if (this.repairs <= 3) {
+        this.ui.status('Tu juego se desincronizó. Recuperando la partida del anfitrión…');
+        this.sendJoin(); // sin "have": el anfitrión manda la partida entera
+      } else {
+        this.ui.status('Tu juego se desincroniza una y otra vez. Guardad dentro del juego y cread una sala nueva.');
+      }
     }
     this.myHashes.delete(n);
     this.hostHashes.delete(n);
@@ -1269,6 +1467,10 @@ export class GuestRoom extends Room {
 
   link(request) {
     send(this.conn, { t: 'link', ...request });
+  }
+
+  trade(request) {
+    send(this.conn, { t: 'trade', ...request });
   }
 
   setSpeed() {}

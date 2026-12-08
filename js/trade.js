@@ -1,0 +1,139 @@
+// Intercambio desde la web: mueve dos Pokémon entre la memoria de dos consolas,
+// sin cable ni menús. Direcciones de Moemon Quetzal (ver team.js).
+// El cambio queda en el juego abierto: cada uno tiene que guardar para conservarlo.
+
+const PARTY_COUNT = 0x235c9;
+const PARTY = 0x235cc;
+const MON_SIZE = 104;
+const HP = 35;
+const MAIL = 89;             // 0xFF: no lleva carta
+const CALLBACK = 0x2644;     // gMain.callback2, en la RAM interna
+const OVERWORLD = 0x080c29fd; // valor mientras se camina por el mapa
+
+const slotBytes = (engine, seat, slot) => engine.wram(seat).subarray(PARTY + slot * MON_SIZE, PARTY + (slot + 1) * MON_SIZE);
+const idOf = (mon) => (mon[0] | (mon[1] << 8) | (mon[2] << 16) | (mon[3] << 24)) >>> 0;
+const alive = (mon) => ((mon[HP] | (mon[HP + 1] << 8)) & 0x3fff) > 0;
+
+function walking(engine, seat) {
+  const ram = engine.iwram(seat);
+  return ((ram[CALLBACK] | (ram[CALLBACK + 1] << 8) | (ram[CALLBACK + 2] << 16) | (ram[CALLBACK + 3] << 24)) >>> 0) === OVERWORLD;
+}
+
+// Busca en qué puesto está un Pokémon: puede haberse movido desde que se eligió.
+export function findSlot(engine, seat, id) {
+  const count = Math.min(engine.wram(seat)[PARTY_COUNT], 6);
+  for (let slot = 0; slot < count; slot++) if (idOf(slotBytes(engine, seat, slot)) === id) return slot;
+  return -1;
+}
+
+// Devuelve por qué no se puede hacer, o '' si se puede.
+// a y b son { seat, slot, name }.
+export function checkTrade(engine, a, b) {
+  for (const { seat, slot, name } of [a, b]) {
+    if (slot < 0) return `El Pokémon elegido ya no está en el equipo de ${name}`;
+    if (!walking(engine, seat)) return `${name} tiene que estar caminando por el mapa, sin menús ni combates`;
+    if (slotBytes(engine, seat, slot)[MAIL] !== 0xff) return `El Pokémon de ${name} lleva una carta: quítasela primero`;
+  }
+  for (const [mine, theirs] of [[a, b], [b, a]]) {
+    const count = Math.min(engine.wram(mine.seat)[PARTY_COUNT], 6);
+    const others = Array.from({ length: count }, (_, i) => i).filter((i) => i !== mine.slot);
+    if (!alive(slotBytes(engine, theirs.seat, theirs.slot)) && !others.some((i) => alive(slotBytes(engine, mine.seat, i)))) {
+      return `${mine.name} se quedaría sin ningún Pokémon en pie`;
+    }
+  }
+  return '';
+}
+
+export function swapMons(engine, a, b) {
+  const first = slotBytes(engine, a.seat, a.slot);
+  const second = slotBytes(engine, b.seat, b.slot);
+  const copy = first.slice();
+  first.set(second);
+  second.set(copy);
+  // Cada consola registra lo que recibe y, si toca, lo evoluciona.
+  runInGame(engine, a, speciesOf(second));
+  runInGame(engine, b, speciesOf(first));
+}
+
+// ---- Pokédex y evolución, con las funciones del propio juego ----
+
+const SPECIES = 40;
+const speciesOf = (mon) => mon[SPECIES] | (mon[SPECIES + 1] << 8);
+
+const HELPER = 0x3ff00;      // trozo de RAM externa que el juego no usa
+const GAME = {
+  setCallback: 0x0800055d,       // SetMainCallback2
+  overworld: 0x080c29fd,         // CB2_Overworld
+  returnToField: 0x080c2f29,     // CB2_ReturnToField
+  cleanup: 0x080c27a5,           // CleanupOverworldWindowsAndTilemaps
+  getMonData: 0x0809eac5,
+  nationalNumber: 0x080a278d,    // SpeciesToNationalPokedexNum
+  pokedexFlag: 0x0811ccad,       // GetSetPokedexFlag (2: visto, 3: capturado)
+  evolutionTarget: 0x080a1ad9,   // GetEvolutionTargetSpecies (modo 1: intercambio)
+  evolutionScene: 0x081c7199,    // EvolutionScene
+  afterEvolution: 0x03005958,   // gCB2_AfterEvolution
+};
+
+// Arma en código Thumb la función que el juego ejecutará como su siguiente paso.
+// partner es la especie que se entregó (Karrablast y Shelmet la necesitan).
+function helperCode(mon, slot, partner) {
+  const code = [];
+  const literals = [];
+  const calls = [];
+  const emit = (...words) => code.push(...words);
+  const load = (reg, value) => { literals.push({ at: code.length, reg, value }); emit(0); };
+  const call = (target) => { load(4, target); calls.push(code.length); emit(0, 0); };
+
+  emit(0xb570);                             // push {r4-r6, lr}
+  load(5, mon);
+  emit(0x1c28, 0x210b, 0x2200);             // r0 = mon, r1 = especie, r2 = 0
+  call(GAME.getMonData);
+  call(GAME.nationalNumber);
+  emit(0x1c06, 0x2102);                     // r6 = número, r1 = visto
+  call(GAME.pokedexFlag);
+  emit(0x1c30, 0x2103);                     // r0 = número, r1 = capturado
+  call(GAME.pokedexFlag);
+  emit(0x1c28, 0x2101, 0x2200);             // r0 = mon, r1 = por intercambio
+  load(3, partner);
+  call(GAME.evolutionTarget);
+  emit(0x0400, 0x0c06, 0x2e00);             // r6 = a qué evoluciona; ¿ninguno?
+  const skip = code.length;
+  emit(0);
+  call(GAME.cleanup);
+  load(0, GAME.afterEvolution);
+  load(1, GAME.returnToField);
+  emit(0x6001);                             // al terminar, volver al mapa
+  emit(0x1c28, 0x1c31, 0x2200, 0x2300 | slot);
+  call(GAME.evolutionScene);                // sin poder cancelarla
+  const done = code.length;
+  emit(0);
+  const none = code.length;
+  load(0, GAME.overworld);
+  call(GAME.setCallback);
+  const end = code.length;
+  emit(0xbc70, 0xbc01, 0x4700);             // pop {r4-r6}; volver
+  const veneer = code.length;
+  emit(0x4720);                             // bx r4
+
+  code[skip] = 0xd000 | (none - skip - 2);  // beq
+  code[done] = 0xe000 | (end - done - 2);   // b
+  for (const at of calls) {                 // bl al trampolín
+    const offset = (veneer - at - 2) * 2;
+    code[at] = 0xf000 | ((offset >> 12) & 0x7ff);
+    code[at + 1] = 0xf800 | ((offset >> 1) & 0x7ff);
+  }
+  if (code.length % 2) emit(0);
+  for (const { at, reg, value } of literals) {
+    const pc = (at * 2 + 4) & ~3;
+    code[at] = 0x4800 | (reg << 8) | ((code.length * 2 - pc) / 4);
+    code.push(value & 0xffff, value >>> 16);
+  }
+  return Uint8Array.from(code.flatMap((word) => [word & 0xff, word >> 8]));
+}
+
+function runInGame(engine, { seat, slot }, partner) {
+  const bytes = helperCode(0x02000000 + PARTY + slot * MON_SIZE, slot, partner);
+  engine.wram(seat).set(bytes, HELPER);
+  const entry = 0x02000000 + HELPER + 1;
+  engine.iwram(seat).set([entry & 0xff, (entry >> 8) & 0xff, (entry >> 16) & 0xff, entry >>> 24], CALLBACK);
+}

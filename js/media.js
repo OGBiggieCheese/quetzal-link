@@ -14,7 +14,7 @@ export function startTicker(fn) {
 // Cola circular de sonido. En vez de programar trocitos sueltos (que chasquean),
 // se lee de forma continua y se acelera o frena hasta un 1,5 % para mantener un
 // colchón de unos 70 ms. ScriptProcessor funciona también por http en la red local.
-const CAPACITY = 32768; // muestras por canal
+const CAPACITY = 65536; // muestras por canal
 const CUSHION = 0.07;
 
 export class AudioOut {
