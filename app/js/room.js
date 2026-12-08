@@ -12,7 +12,7 @@ import { readKeys } from './input.js';
 import { sameBytes, isBlank, fingerprint, saveNumber } from './store.js';
 import * as net from './net.js';
 import { createTeamReader } from './team.js';
-import { findSlot, checkTrade, swapMons } from './trade.js';
+import { findSlot, checkTrade, swapMons, checkGift, giftMon } from './trade.js';
 
 const PREFIX = 'quetzal-link-2-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -140,7 +140,7 @@ class Room {
       this.engine.restore(parts);
     }
     if (cable) this.engine.setCable(cable);
-    if (trade) swapMons(this.engine, trade.a, trade.b);
+    if (trade) (trade.gift ? giftMon : swapMons)(this.engine, trade.a, trade.b);
     const before = performance.now();
     this.engine.runFrame(keys);
     const took = performance.now() - before;
@@ -942,6 +942,7 @@ export class HostRoom extends Room {
 
   // Intercambio desde la web. A ofrece un Pokémon (offer), B elige el suyo
   // (answer) y A lo confirma (confirm). El anfitrión comprueba cada paso.
+  // En una donación (gift) basta con que B acepte la oferta (answer).
   trade(request) {
     this.onTrade(0, request);
   }
@@ -953,8 +954,11 @@ export class HostRoom extends Room {
     const offer = this.tradeOffer;
     const answers = offer && offer.from === to && offer.to === from && offer.id === request.id;
     if (request.step === 'offer') {
-      this.tradeOffer = { from, to, id: request.id >>> 0 };
-      this.tellTrade(to, { step: 'offer', from, id: this.tradeOffer.id });
+      this.tradeOffer = { from, to, id: request.id >>> 0, gift: Boolean(request.gift) };
+      this.tellTrade(to, { step: 'offer', from, id: this.tradeOffer.id, gift: this.tradeOffer.gift });
+    } else if (request.step === 'answer' && answers && offer.gift) {
+      this.tradeOffer = null;
+      this.tradeReady = offer;
     } else if (request.step === 'answer' && answers) {
       offer.give = request.give >>> 0;
       this.tellTrade(to, { step: 'answer', from, id: offer.id, give: offer.give });
@@ -981,15 +985,17 @@ export class HostRoom extends Room {
     this.tradeReady = null;
     const side = (seat, id) => ({ seat, slot: findSlot(this.engine, seat, id), name: this.names[seat] });
     const a = side(offer.from, offer.id);
-    const b = side(offer.to, offer.give);
-    const reason = checkTrade(this.engine, a, b);
+    const b = offer.gift ? { seat: offer.to, name: this.names[offer.to] } : side(offer.to, offer.give);
+    const reason = (offer.gift ? checkGift : checkTrade)(this.engine, a, b);
     if (reason) {
-      this.say('Sala', `Intercambio cancelado: ${reason}.`);
+      this.say('Sala', `${offer.gift ? 'Donación cancelada' : 'Intercambio cancelado'}: ${reason}.`);
       return null;
     }
     const mon = ({ seat, slot }) => this.readTeam?.(this.engine.wram(seat), this.engine.iwram(seat))?.team[slot]?.name || 'un Pokémon';
-    this.say('Sala', `${a.name} dio ${mon(a)} y ${b.name} dio ${mon(b)}. Guarden los dos dentro del juego.`);
-    return { a, b };
+    this.say('Sala', offer.gift
+      ? `${a.name} donó ${mon(a)} a ${b.name}. Guarden los dos dentro del juego.`
+      : `${a.name} dio ${mon(a)} y ${b.name} dio ${mon(b)}. Guarden los dos dentro del juego.`);
+    return { a, b, gift: offer.gift };
   }
 
   // El cambio viaja dentro del siguiente fotograma: todos lo aplican a la vez.

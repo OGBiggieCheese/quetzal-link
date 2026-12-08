@@ -49,6 +49,26 @@ export class AudioOut {
     if (this.gain) this.gain.gain.value = volume * volume;
   }
 
+  // Campanitas de shiny: se generan aquí, con el mismo volumen que el juego.
+  chime(radiant) {
+    if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
+    const notes = radiant ? [1047, 1319, 1568, 2093, 1760, 2349, 2637, 3136] : [1319, 1760, 2217, 2637, 2217, 2637, 3520];
+    notes.forEach((frequency, i) => {
+      const at = this.ctx.currentTime + i * 0.085;
+      const tone = this.ctx.createOscillator();
+      const level = this.ctx.createGain();
+      tone.type = 'triangle';
+      tone.frequency.value = frequency;
+      level.gain.setValueAtTime(0, at);
+      level.gain.linearRampToValueAtTime(0.35, at + 0.01);
+      level.gain.exponentialRampToValueAtTime(0.001, at + (i === notes.length - 1 ? 0.9 : 0.25));
+      tone.connect(level);
+      level.connect(this.gain);
+      tone.start(at);
+      tone.stop(at + 1);
+    });
+  }
+
   play(pcm, rate, channels = 2) {
     const frames = Math.floor(pcm.length / channels);
     if (!this.ctx || this.muted || !frames || this.ctx.state !== 'running') return;

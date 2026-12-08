@@ -55,6 +55,39 @@ export function swapMons(engine, a, b) {
   runInGame(engine, b, speciesOf(first));
 }
 
+// ---- Donación: un Pokémon pasa al otro sin recibir nada a cambio ----
+
+const partyCount = (engine, seat) => Math.min(engine.wram(seat)[PARTY_COUNT], 6);
+
+// a es { seat, slot, name } (quien dona) y b es { seat, name } (quien recibe).
+export function checkGift(engine, a, b) {
+  if (a.slot < 0) return `El Pokémon elegido ya no está en el equipo de ${a.name}`;
+  for (const { seat, name } of [a, b]) {
+    if (!walking(engine, seat)) return `${name} tiene que estar caminando por el mapa, sin menús ni combates`;
+  }
+  if (slotBytes(engine, a.seat, a.slot)[MAIL] !== 0xff) return `El Pokémon de ${a.name} lleva una carta: quítasela primero`;
+  const others = Array.from({ length: partyCount(engine, a.seat) }, (_, i) => i).filter((i) => i !== a.slot);
+  if (!others.some((i) => alive(slotBytes(engine, a.seat, i)))) return `${a.name} se quedaría sin ningún Pokémon en pie`;
+  const room = partyCount(engine, b.seat);
+  if (room < 1 || room >= 6) return `${b.name} necesita un hueco libre en el equipo`;
+  return '';
+}
+
+export function giftMon(engine, a, b) {
+  const given = partyCount(engine, a.seat);
+  const slot = partyCount(engine, b.seat);
+  const mon = slotBytes(engine, a.seat, a.slot).slice();
+  slotBytes(engine, b.seat, slot).set(mon);
+  engine.wram(b.seat)[PARTY_COUNT] = slot + 1;
+  // Quien dona: los de detrás suben un puesto y el último queda vacío.
+  engine.wram(a.seat).copyWithin(PARTY + a.slot * MON_SIZE, PARTY + (a.slot + 1) * MON_SIZE, PARTY + given * MON_SIZE);
+  const last = slotBytes(engine, a.seat, given - 1);
+  last.fill(0);
+  last[MAIL] = 0xff;
+  engine.wram(a.seat)[PARTY_COUNT] = given - 1;
+  runInGame(engine, { seat: b.seat, slot }, 0);
+}
+
 // ---- Pokédex y evolución, con las funciones del propio juego ----
 
 const SPECIES = 40;

@@ -7,7 +7,7 @@ export const KEYS = 2;
 export const VIDEO = 3;
 export const AUDIO = 4;
 
-export const RECORD = 10; // bytes por fotograma: 4 teclas de 16 bits, marcas e intercambio
+export const RECORD = 11; // bytes por fotograma: 4 teclas de 16 bits, marcas, intercambio y donación
 export const SPEEDS = [1, 2, 4];
 const CABLE_CHANGE = 0x10;
 const BACKLOG_LIMIT = 64 * 1024;
@@ -69,16 +69,24 @@ export function makeRecord(keys, speedIndex, cable, resync, trade) {
   if (trade) {
     const [low, high] = trade.a.seat < trade.b.seat ? [trade.a, trade.b] : [trade.b, trade.a];
     const pair = PAIRS.findIndex(([x, y]) => x === low.seat && y === high.seat);
-    record[9] = 1 + pair * 36 + low.slot * 6 + high.slot;
+    record[9] = 1 + pair * 36 + low.slot * 6 + (high.slot || 0);
+    // Donación: a da y b recibe. Se anota cuál de los dos puestos de la sala da.
+    if (trade.gift) {
+      record[9] = 1 + pair * 36 + (low === trade.a ? low.slot * 6 : high.slot);
+      record[10] = low === trade.a ? 1 : 2;
+    }
   }
   return record;
 }
 
-function readTrade(byte) {
+function readTrade(byte, gift) {
   if (!byte) return null;
   const value = byte - 1;
   const [a, b] = PAIRS[Math.floor(value / 36)];
-  return { a: { seat: a, slot: Math.floor(value / 6) % 6 }, b: { seat: b, slot: value % 6 } };
+  const low = { seat: a, slot: Math.floor(value / 6) % 6 };
+  const high = { seat: b, slot: value % 6 };
+  if (!gift) return { a: low, b: high };
+  return { gift: true, a: gift === 1 ? low : high, b: { seat: gift === 1 ? b : a } };
 }
 
 export function readRecord(record, count) {
@@ -88,7 +96,7 @@ export function readRecord(record, count) {
     keys: [0, 1, 2, 3].map((i) => view.getUint16(i * 2, true)),
     speed: SPEEDS[(flags >> 5) & 3] || 1,
     resync: Boolean(flags & RESYNC),
-    trade: readTrade(record[9]),
+    trade: readTrade(record[9], record[10]),
     cable: flags & CABLE_CHANGE ? Array.from({ length: count }, (_, i) => (flags >> i) & 1) : null,
   };
 }

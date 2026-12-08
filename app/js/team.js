@@ -33,32 +33,51 @@ function readTrainer(wram, iwram) {
 }
 
 // Los Pokémon salvajes que andan por el mapa son objetos del juego. El número
-// de su dibujo es la especie más 256; los shiny llevan además 5000 y los
-// radiantes 20000 (un radiante shiny, 25000).
+// de su dibujo es la especie más 256, y los shiny llevan además 5000. El dibujo
+// no dice si es radiante (el juego solo lo tiñe): se calcula, como hace el juego,
+// con los datos del salvaje y la probabilidad elegida en los ajustes.
 const OBJECTS = 0x38d10;      // 16 objetos de 36 bytes en la RAM externa
 const OBJECT_SIZE = 0x24;
 const WILD_FIRST = 190;       // identificadores que usan los salvajes
 const WILD_LAST = 208;
 const SHINY = 5000;
-const RADIANT = 20000;
+const WILD_DATA = 0x23aac;    // datos de los 6 salvajes del mapa, por identificador
+const WILD_SLOTS = 6;
+const RADIANT_OFF = 0x2bc;    // en el bloque 2: con el bit 3 no hay radiantes
+const RADIANT_ODDS = 0x2be;   // en el bloque 2: opción de probabilidad
+const RADIANT_LIMITS = [128, 4, 16, 128, 1024, 4096, 65536]; // sobre 65536
+
+// Es radiante si lleva la marca y su número entra en la probabilidad actual.
+function isRadiant(wram, iwram, slot) {
+  const inner = new DataView(iwram.buffer, iwram.byteOffset, iwram.byteLength);
+  const block2 = inner.getUint32(BLOCK2_PTR, true) - 0x02000000;
+  if (block2 < 0 || block2 + RADIANT_ODDS >= wram.length || wram[block2 + RADIANT_OFF] & 8) return false;
+  const at = WILD_DATA + slot * MON_SIZE;
+  const roll = wram[at + 38] | (wram[at + 39] << 8);
+  return (wram[at + 19] & 0x10) !== 0 && roll <= (RADIANT_LIMITS[wram[block2 + RADIANT_ODDS]] ?? 0);
+}
 
 // Devuelve los salvajes del mapa que son shiny, radiantes o ambos.
-function findRare(wram, species) {
+function findRare(wram, iwram, species) {
   const found = [];
   for (let i = 0; i < 16; i++) {
     const at = OBJECTS + i * OBJECT_SIZE;
     const local = wram[at + 8];
     if (!(wram[at] & 1) || local < WILD_FIRST || local > WILD_LAST) continue;
     const graphic = wram[at + 4] | (wram[at + 5] << 8);
-    const radiant = graphic >= RADIANT && graphic < RADIANT + 10000;
-    let base = radiant ? graphic - RADIANT : graphic;
+    const slot = local - WILD_FIRST;
+    const radiant = slot < WILD_SLOTS && isRadiant(wram, iwram, slot);
+    let base = graphic;
     const shiny = base >= SHINY && base < SHINY * 2;
     if (shiny) base -= SHINY;
     const number = base - 256;
     if ((!shiny && !radiant) || number < 1 || number > 1100) continue;
     // A partir de la novena generación la tabla de nombres va 308 puestos más allá.
-    const name = species(number > 905 ? number + 308 : number) || 'un Pokémon';
-    found.push({ key: `${wram[at + 10]}.${wram[at + 9]}.${local}.${graphic}`, name, shiny, radiant });
+    const dex = number > 905 ? number + 308 : number;
+    const name = species(dex) || 'un Pokémon';
+    // El número propio del salvaje distingue a dos iguales en el mismo sitio.
+    const own = slot < WILD_SLOTS ? wram.subarray(WILD_DATA + slot * MON_SIZE, WILD_DATA + slot * MON_SIZE + 4).join('-') : '';
+    found.push({ key: `${wram[at + 10]}.${wram[at + 9]}.${local}.${graphic}.${own}`, dex, name, shiny, radiant });
   }
   return found;
 }
@@ -122,6 +141,6 @@ export function createTeamReader(rom) {
       team.push({ id: view.getUint32(base, true), dex: id, name: nick || kind, species: kind, level, hp, max });
     }
     const battle = (iwram[IN_BATTLE] & 2) !== 0;
-    return { team, battle, trainer: readTrainer(wram, iwram), rare: battle ? [] : findRare(wram, species) };
+    return { team, battle, trainer: readTrainer(wram, iwram), rare: battle ? [] : findRare(wram, iwram, species) };
   };
 }
