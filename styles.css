@@ -285,6 +285,31 @@ figcaption { font-size: .8rem; color: #888; }
   #status .walker img, #status .walker.ball::before { animation: none; }
 }
 
+/* Reto del grupo: marcador mientras dura. */
+#contest { position: fixed; z-index: 5; right: 8px; top: 46px; padding: 3px 10px; background: #000d; border: 2px solid #ffd54a; border-radius: 20px; font-size: .75rem; }
+@media (pointer: coarse) { #contest { top: 4px; right: 4px; } }
+#club .contest .time { margin: 0; text-align: center; font-size: 1.6rem; }
+
+/* Lluvia de monedas, K.O. y ganador (js/effects.js). */
+.fx { position: fixed; z-index: 6; overflow: hidden; pointer-events: none; }
+.fx > i { position: absolute; top: -26px; animation-name: fx-fall; animation-timing-function: linear; animation-fill-mode: both; }
+.fx .coin { width: 22px; height: 22px; border: 2px solid #b8860b; border-radius: 50%; background: #ffd54a; color: #7a5800; font: 700 13px/18px sans-serif; text-align: center; }
+.fx .confetti { width: 7px; height: 12px; background: #ff5a8a; filter: hue-rotate(var(--hue)); }
+.fx .total { position: absolute; left: 0; right: 0; top: 36%; text-align: center; color: #ffd54a; font-size: 1.7rem; text-shadow: 0 0 6px #000, 0 0 6px #000, 0 2px 0 #000; animation: fx-pop 3.2s both; }
+.fx .big { position: absolute; left: 4%; right: 4%; top: 16%; display: grid; justify-items: center; gap: 4px; padding: 10px; background: #000e; border: 2px solid #ffd54a; border-radius: 16px; text-align: center; animation: fx-pop 4.2s both; }
+.fx .big b { font-size: 1.5rem; color: #ffd54a; }
+.fx .big .faces { display: flex; justify-content: center; max-width: 100%; }
+.fx .big img { width: 44px; height: 44px; min-width: 0; object-fit: contain; image-rendering: pixelated; animation: fx-faint .7s ease-in both; }
+#ko .big { border-color: #ff6b6b; }
+#ko .big b { color: #ff6b6b; font-size: 2.4rem; letter-spacing: .2em; }
+#winner .big { animation-duration: 6s; }
+@keyframes fx-fall { to { translate: 0 var(--fall); rotate: 540deg; } }
+@keyframes fx-pop { 0% { opacity: 0; scale: .6; } 10%, 88% { opacity: 1; scale: 1; } 100% { opacity: 0; } }
+@keyframes fx-faint { to { rotate: 80deg; translate: 0 10px; filter: grayscale(1) brightness(.6); } }
+@media (prefers-reduced-motion: reduce) {
+  .fx > i { display: none; }
+}
+
 /* Mantener el dedo en la pantalla de juego no debe seleccionar emotes ni textos. */
 #game { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #game input, #chat-log { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }

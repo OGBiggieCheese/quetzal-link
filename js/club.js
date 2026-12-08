@@ -1,4 +1,5 @@
-// Ventana «Grupo»: ficha de cada entrenador, podio y salón de la fama.
+// Ventana «Grupo»: ficha de cada entrenador, reto, podio y salón de la fama.
+import { clock, winnerText, CAPTURE_POINTS } from './challenge.js';
 
 const FAME_KEY = 'fame';
 const FAME_MAX = 60;
@@ -113,8 +114,31 @@ function hall() {
   return box;
 }
 
-// data: { names, teams, colorOf, faceOf, money }. view: 'card' | 'podium' | 'hall'.
+function contest({ colorOf, challenge, act }) {
+  const box = el('div', 'podium contest');
+  const running = challenge && !challenge.done;
+  box.append(el('p', 'hint', `30 minutos: cada Pokémon atrapado vale ${CAPTURE_POINTS} puntos y cada nivel subido, 1.`));
+  if (running) box.append(el('p', 'time', `⏱ ${clock(challenge.left)}`));
+  else if (challenge) box.append(el('h3', '', winnerText(challenge).title));
+  if (challenge) {
+    const section = el('section');
+    challenge.scores.forEach((p) => {
+      const row = el('p');
+      const name = el('b', '', p.name);
+      name.style.color = colorOf(p.seat);
+      row.append(name, el('span', 'value', `${p.captures} atrapados · ${p.levels} niveles · ${p.points} pts`));
+      section.append(row);
+    });
+    box.append(section);
+  }
+  box.append(Object.assign(el('button', '', running ? 'Terminar ya' : 'Empezar reto'), { type: 'button', onclick: () => act(running ? 'stop' : 'start') }));
+  return box;
+}
+
+// data: { names, teams, colorOf, faceOf, money, challenge, act }.
+// view: 'card' | 'contest' | 'podium' | 'hall'.
 export function openClub(data, view = 'card', seat = 0) {
+  document.getElementById('club').dataset.shown = view;
   const dialog = document.getElementById('club');
   const body = document.getElementById('club-body');
   for (const tab of dialog.querySelectorAll('[data-view]')) {
@@ -122,7 +146,8 @@ export function openClub(data, view = 'card', seat = 0) {
     tab.onclick = () => openClub(data, tab.dataset.view, seat);
   }
   document.getElementById('club-close').onclick = () => dialog.close();
-  if (view === 'podium') body.replaceChildren(podium(data));
+  if (view === 'contest') body.replaceChildren(contest(data));
+  else if (view === 'podium') body.replaceChildren(podium(data));
   else if (view === 'hall') body.replaceChildren(hall());
   else {
     const chips = el('div', 'row');
