@@ -7,6 +7,8 @@ const PARTY = 0x235cc;
 const MON_SIZE = 104;         // 100 en Esmeralda; Quetzal usa 104 y sin cifrar
 const IN_BATTLE = 0x2640 + 0x439; // gMain.inBattle, en la RAM interna
 const NAME_SIZE = 13;
+const BATTLE_OUTCOME = 0x233a4; // gBattleOutcome, en la RAM externa
+const CAUGHT = 7;               // se mantiene hasta que empieza otro combate
 // El juego mueve sus bloques de datos: se siguen los punteros de la RAM interna.
 const BLOCK1_PTR = 0x559c;
 const BLOCK2_PTR = 0x55a0;
@@ -161,6 +163,6 @@ export function createTeamReader(rom) {
       team.push({ id: view.getUint32(base, true), dex: id, name: nick || kind, species: kind, level, hp, max });
     }
     const battle = (iwram[IN_BATTLE] & 2) !== 0;
-    return { team, battle, trainer: readTrainer(wram, iwram), rare: battle ? [] : findRare(wram, iwram, species) };
+    return { team, battle, caught: wram[BATTLE_OUTCOME] === CAUGHT, trainer: readTrainer(wram, iwram), rare: battle ? [] : findRare(wram, iwram, species) };
   };
 }

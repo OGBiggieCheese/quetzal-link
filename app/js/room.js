@@ -12,7 +12,8 @@ import { readKeys } from './input.js';
 import { sameBytes, isBlank, fingerprint, saveNumber } from './store.js';
 import * as net from './net.js';
 import { createTeamReader } from './team.js';
-import { findSlot, checkTrade, swapMons, checkGift, giftMon } from './trade.js';
+import { createChallenge } from './challenge.js';
+import { findSlot, checkTrade, swapMons, checkGift, giftMon, checkMoney, addMoney, MONEY_AMOUNTS } from './trade.js';
 
 const PREFIX = 'quetzal-link-2-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -75,7 +76,7 @@ const send = (conn, message) => {
 
 // Base común: estado visible de la sala y guardado de la partida propia.
 class Room {
-  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings, session, askJoin, trade, traded }
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings, session, askJoin, trade, traded, paid, challenge }
   constructor({ ui, name, save }) {
     this.ui = ui;
     this.name = cleanName(name);
@@ -134,7 +135,7 @@ class Room {
   }
 
   // Un fotograma idéntico en todos los equipos que emulan.
-  step({ keys, speed, cable, resync, trade }) {
+  step({ keys, speed, cable, resync, trade, money }) {
     if (resync && this.frames + 1 !== this.skipResync) {
       const parts = this.engine.snapshot();
       this.snapshotTaken = { parts, groups: this.engine.groups.slice(), held: this.engine.held };
@@ -142,6 +143,7 @@ class Room {
     }
     if (cable) this.engine.setCable(cable);
     if (trade) (trade.gift ? giftMon : swapMons)(this.engine, trade.a, trade.b);
+    if (money) addMoney(this.engine, money.seat, MONEY_AMOUNTS[money.index] || 0);
     const before = performance.now();
     this.engine.runFrame(keys);
     const took = performance.now() - before;
@@ -381,6 +383,12 @@ export class HostRoom extends Room {
         break;
       case 'trade':
         this.onTrade(guest.seat, message);
+        break;
+      case 'money':
+        this.onMoney(guest.seat, message.index);
+        break;
+      case 'challenge':
+        this.challenge(message.action);
         break;
       default:
         break;
@@ -763,6 +771,7 @@ export class HostRoom extends Room {
       // Con partida guardada nueva, la foto se renueva ya: nunca queda más vieja.
       if (this.collectSaves() || now - this.sessionAt > SESSION_EVERY_MS) this.persist();
       this.publishTeams();
+      this.tickChallenge();
       if (this.mode === 'video') {
         for (const g of this.guests) if (!g.gone && now - g.seenAt > SILENCE_MS) {
           this.onLeave(g.conn);
@@ -792,10 +801,11 @@ export class HostRoom extends Room {
     for (let i = 1; i < this.engine.count; i++) if (this.queues[i].length) this.keys[i] = this.queues[i].shift();
     const joining = this.rejoining.splice(0);
     const trade = this.takeTrade();
-    const record = net.makeRecord(this.keys, this.speedIndex, this.cableChange, joining.length > 0, trade);
+    const money = trade ? null : this.takeMoney();
+    const record = net.makeRecord(this.keys, this.speedIndex, this.cableChange, joining.length > 0, trade, money);
     this.cableChange = null;
     this.step(net.readRecord(record, this.engine.count));
-    if (trade) this.publishTeams();
+    if (trade || money) this.publishTeams();
     this.history[this.frames % HISTORY] = record;
     if (joining.length) {
       this.sendState(joining, this.snapshotTaken, this.frames - 1)
@@ -939,6 +949,53 @@ export class HostRoom extends Room {
       const groups = Array.from({ length: count }, (_, i) => (i === from || i === to ? 0 : 1));
       this.applyCable(groups, `Cable solo entre ${this.names[to]} y ${this.names[from]}`);
     }
+  }
+
+  money(index) {
+    this.onMoney(0, index);
+  }
+
+  // Reto del grupo: cualquiera lo empieza o lo termina; el anfitrión lleva la cuenta.
+  challenge(action) {
+    if (!this.started || !this.teamsSent) return;
+    if (action === 'start' && !this.running) {
+      this.running = createChallenge(this.names, JSON.parse(this.teamsSent));
+      this.say('Sala', 'Empieza el reto: 30 minutos. Atrapar vale 3 puntos y cada nivel, 1.');
+      this.tickChallenge();
+    } else if (action === 'stop' && this.running) {
+      this.tickChallenge(true);
+    }
+  }
+
+  tickChallenge(stop = false) {
+    if (!this.running) return;
+    this.running.update(JSON.parse(this.teamsSent));
+    const state = stop ? this.running.state(Date.now(), true) : this.running.state();
+    if (state.done) this.running = null;
+    this.broadcast({ t: 'challenge', state });
+    this.ui.challenge(state);
+  }
+
+  // Cada uno solo puede pedir dinero para sí mismo; queda anotado en el chat.
+  onMoney(seat, index) {
+    if (!this.started || !MONEY_AMOUNTS[index] || this.moneyReady) return;
+    this.moneyReady = { seat, index };
+  }
+
+  takeMoney() {
+    const request = this.moneyReady;
+    if (!request) return null;
+    this.moneyReady = null;
+    const reason = checkMoney(this.engine, request.seat, this.names[request.seat]);
+    if (reason) {
+      this.say('Sala', `No se dio el dinero: ${reason}.`);
+      return null;
+    }
+    this.say('Sala', `${this.names[request.seat]} se dio ₽ ${MONEY_AMOUNTS[request.index].toLocaleString('es')}`);
+    const paid = { t: 'paid', seat: request.seat, amount: MONEY_AMOUNTS[request.index] };
+    this.broadcast(paid);
+    this.ui.paid(paid);
+    return request;
   }
 
   // Intercambio desde la web. A ofrece un Pokémon (offer), B elige el suyo
@@ -1258,6 +1315,12 @@ export class GuestRoom extends Room {
       case 'traded':
         this.ui.traded(message);
         break;
+      case 'paid':
+        this.ui.paid(message);
+        break;
+      case 'challenge':
+        this.ui.challenge(message.state);
+        break;
       case 'ask':
         this.ui.ask(message.from);
         break;
@@ -1483,6 +1546,14 @@ export class GuestRoom extends Room {
 
   link(request) {
     send(this.conn, { t: 'link', ...request });
+  }
+
+  money(index) {
+    send(this.conn, { t: 'money', index });
+  }
+
+  challenge(action) {
+    send(this.conn, { t: 'challenge', action });
   }
 
   trade(request) {

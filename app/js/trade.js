@@ -88,6 +88,33 @@ export function giftMon(engine, a, b) {
   runInGame(engine, { seat: b.seat, slot }, 0);
 }
 
+// ---- Dinero desde la web ----
+
+export const MONEY_AMOUNTS = [10000, 100000, 1000000];
+const MONEY_TOP = 999999999;
+const BLOCK1_PTR = 0x559c;   // en la RAM interna: dónde están los datos ahora
+const BLOCK2_PTR = 0x55a0;
+const MONEY = 0x918;         // en el bloque 1, cifrado con la clave del bloque 2
+const MONEY_KEY = 0x2c;
+
+export function checkMoney(engine, seat, name) {
+  return walking(engine, seat) ? '' : `${name} tiene que estar caminando por el mapa, sin menús ni combates`;
+}
+
+export function addMoney(engine, seat, amount) {
+  const wram = engine.wram(seat);
+  const iwram = engine.iwram(seat);
+  const inner = new DataView(iwram.buffer, iwram.byteOffset, iwram.byteLength);
+  const memory = new DataView(wram.buffer, wram.byteOffset, wram.byteLength);
+  const block1 = inner.getUint32(BLOCK1_PTR, true) - 0x02000000;
+  const block2 = inner.getUint32(BLOCK2_PTR, true) - 0x02000000;
+  if (block1 < 0 || block1 + MONEY + 4 > wram.length || block2 < 0 || block2 + MONEY_KEY + 4 > wram.length) return;
+  const key = memory.getUint32(block2 + MONEY_KEY, true);
+  const now = (memory.getUint32(block1 + MONEY, true) ^ key) >>> 0;
+  if (now > MONEY_TOP) return; // no es dinero: mejor no tocar
+  memory.setUint32(block1 + MONEY, (Math.min(now + amount, MONEY_TOP) ^ key) >>> 0, true);
+}
+
 // ---- Pokédex y evolución, con las funciones del propio juego ----
 
 const SPECIES = 40;

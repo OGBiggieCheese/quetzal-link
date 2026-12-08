@@ -5,6 +5,8 @@ import { celebrate } from './sparkle.js';
 import { tradeFx } from './swapfx.js';
 import { guide } from './arrow.js';
 import { openClub, addFame } from './club.js';
+import { coinRain, koCard, winnerCard } from './effects.js';
+import { clock, winnerText } from './challenge.js';
 import { createTeamReader } from './team.js';
 import { initInput, PAD_BUTTONS, configurePad, listenPad, savePad } from './input.js';
 import { HostRoom, GuestRoom } from './room.js';
@@ -240,7 +242,7 @@ swipe($('side'));
 $('edge').addEventListener('pointerdown', (e) => e.currentTarget.setPointerCapture(e.pointerId));
 $('edge').onclick = (e) => { if (!e.detail) openDrawer(!drawerOpen()); }; // teclado
 document.addEventListener('pointerdown', (e) => {
-  if (drawerOpen() && !e.target.closest('#side, #edge, #menu, #battle, #sparkle, #club, #game header')) openDrawer(false);
+  if (drawerOpen() && !e.target.closest('#side, #edge, #menu, #battle, #sparkle, #club, #contest, #game header')) openDrawer(false);
 });
 $('menu').onclick = () => openDrawer(!drawerOpen());
 
@@ -414,12 +416,40 @@ function keepBuddy(lead) {
   localStorage.setItem('buddy', face);
 }
 
-const clubData = () => ({ names, teams, colorOf, faceOf, money });
+let challenge = null; // último marcador recibido del anfitrión
+const clubData = () => ({ names, teams, colorOf, faceOf, money, challenge, act: (action) => room.challenge(action) });
+
+// Marcador pequeño arriba del juego mientras dura el reto.
+function showChallenge(state) {
+  const started = state && !state.done && (!challenge || challenge.done);
+  const ended = state?.done && challenge && !challenge.done;
+  challenge = state;
+  const pill = $('contest');
+  pill.hidden = !state || state.done;
+  if (!pill.hidden) {
+    const first = state.scores[0];
+    pill.textContent = `🏁 ${clock(state.left)} · ${first.points ? `${first.name} ${first.points} pts` : 'sin puntos'}`;
+  }
+  if (started) audio.jingle('join');
+  if (ended) {
+    const { title, detail } = winnerText(state);
+    winnerCard($('main-screen'), title, detail);
+    audio.jingle('badge');
+  }
+  if ($('club').open && $('club').dataset.shown === 'contest') openClub(clubData(), 'contest');
+}
+$('contest').onclick = () => openClub(clubData(), 'contest');
 $('club-open').onclick = () => openClub(clubData(), 'card', watching);
 $('trainer').onclick = () => openClub(clubData(), 'card', watching);
 
 function showTeams(next) {
   keepBuddy(next[mySeat]?.team?.[0]);
+  // K.O.: tenía alguno en pie y ahora no le queda ninguno.
+  next.forEach((entry, seat) => {
+    if (!teams[seat]?.team?.some((m) => m.hp) || !entry?.team?.length || entry.team.some((m) => m.hp)) return;
+    koCard($('main-screen'), seat === mySeat ? 'Te quedaste sin Pokémon' : `${names[seat]} se quedó sin Pokémon`, entry.team.map((m) => faceOf(m, { full: true })));
+    audio.jingle('ko');
+  });
   next.forEach((entry, seat) => {
     const before = teams[seat]?.trainer?.badges;
     if (before === undefined || entry?.trainer?.badges !== before + 1) return;
@@ -721,6 +751,15 @@ function onTrade({ step, from, id, give, gift }) {
   }
 }
 
+// ---- Dinero ----
+
+for (const button of document.querySelectorAll('[data-money]')) {
+  button.onclick = () => {
+    room?.money(Number(button.dataset.money));
+    button.blur(); // que Enter siga siendo del juego
+  };
+}
+
 // ---- Cable ----
 
 function drawCable(groups) {
@@ -786,6 +825,7 @@ const ui = {
     show('game');
     loadEmotes().catch(() => {}); // para ver como imagen los que manden los demás
     teams = [];
+    showChallenge(null);
     $('trade').close();
     startTally(room.code);
     buildScreens(list.length);
@@ -806,6 +846,12 @@ const ui = {
   cable: drawCable,
   teams: showTeams,
   trade: onTrade,
+  challenge: showChallenge,
+  paid({ seat, amount }) {
+    if (seat !== mySeat) return;
+    coinRain($('main-screen'), amount);
+    audio.jingle('coins');
+  },
   traded({ a, b, gift }) {
     const side = ({ who, mon }) => ({ who, name: mon?.name, image: mon ? faceOf(mon, { full: true }) : null });
     tradeFx({ anchor: $('main-screen'), a: side(a), b: side(b), gift });

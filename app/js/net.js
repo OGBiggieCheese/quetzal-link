@@ -58,7 +58,7 @@ const RESYNC = 0x80;
 // Un intercambio en un byte: 0 = ninguno; si no, qué pareja y qué dos puestos.
 const PAIRS = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
 
-export function makeRecord(keys, speedIndex, cable, resync, trade) {
+export function makeRecord(keys, speedIndex, cable, resync, trade, money) {
   const record = new Uint8Array(RECORD);
   const view = new DataView(record.buffer);
   for (let i = 0; i < 4; i++) view.setUint16(i * 2, keys[i] || 0, true);
@@ -76,6 +76,8 @@ export function makeRecord(keys, speedIndex, cable, resync, trade) {
       record[10] = low === trade.a ? 1 : 2;
     }
   }
+  // Dinero: comparte byte con la donación, pero nunca van en el mismo fotograma.
+  if (money && !trade) record[10] = 1 + money.index * 4 + money.seat;
   return record;
 }
 
@@ -97,6 +99,7 @@ export function readRecord(record, count) {
     speed: SPEEDS[(flags >> 5) & 3] || 1,
     resync: Boolean(flags & RESYNC),
     trade: readTrade(record[9], record[10]),
+    money: !record[9] && record[10] ? { seat: (record[10] - 1) % 4, index: Math.floor((record[10] - 1) / 4) } : null,
     cable: flags & CABLE_CHANGE ? Array.from({ length: count }, (_, i) => (flags >> i) & 1) : null,
   };
 }
