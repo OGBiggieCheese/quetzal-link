@@ -47,7 +47,8 @@ const gzip = async (bytes, Stream = CompressionStream) =>
   new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new Stream('gzip'))).arrayBuffer());
 const gunzip = (data) => gzip(toBytes(data), DecompressionStream);
 
-const OLD_PAGE = 'Tenéis versiones distintas de la página. Recargad todos, anfitrión incluido.';
+const oldPage = (mine, host) => `Tenéis versiones distintas de la página (tú ${mine ?? '?'}, anfitrión ${host ?? '?'}). `
+  + 'En ≡, tocad «Actualizar página».';
 
 const cleanName = (name) => String(name || '').trim().slice(0, 16) || 'Jugador';
 
@@ -430,7 +431,7 @@ export class HostRoom extends Room {
 
   onJoin(conn, message, link) {
     if (message.v !== PROTOCOL) {
-      this.reject(conn, OLD_PAGE);
+      this.reject(conn, oldPage(message.v, PROTOCOL));
       return;
     }
     const name = cleanName(message.name);
@@ -1188,7 +1189,7 @@ export class GuestRoom extends Room {
     this.heardAt = performance.now();
     if ((message.t === 'lobby' || message.t === 'start') && message.v !== PROTOCOL) {
       this.closed = true;
-      this.ui.status(OLD_PAGE);
+      this.ui.status(oldPage(PROTOCOL, message.v));
       return;
     }
     switch (message.t) {
