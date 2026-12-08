@@ -167,15 +167,17 @@ function crop(pixels, color) {
 }
 
 // Devuelve una función especie → imagen (data URL), o null si no se puede.
+// Con `full` da el dibujo entero y con `shiny`, sus colores shiny.
 export function createFaces(rom) {
   const view = new DataView(rom.buffer, rom.byteOffset, rom.byteLength);
   let sheets;
   let palettes;
+  let shinyPalettes;
   const cache = new Map();
 
-  function draw(species) {
+  function draw(species, { shiny, full }) {
     const sheet = view.getUint32(sheets + species * 8, true) - ROM_BASE;
-    const palette = view.getUint32(palettes + species * 8, true) - ROM_BASE;
+    const palette = view.getUint32((shiny ? shinyPalettes : palettes) + species * 8, true) - ROM_BASE;
     const tiles = smol(rom, view, sheet);
     const colors = lz77(rom, view, palette);
     if (!tiles || tiles.length < SIZE * SIZE / 2 || !colors) return null;
@@ -190,31 +192,36 @@ export function createFaces(rom) {
       const v = colors[c * 2] | (colors[c * 2 + 1] << 8);
       return [(v & 31) << 3, ((v >> 5) & 31) << 3, ((v >> 10) & 31) << 3];
     };
-    const from = crop(pixels, color);
+    const size = full ? SIZE : FACE;
+    const from = full ? { x: 0, y: 0 } : crop(pixels, color);
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = FACE;
+    canvas.width = canvas.height = size;
     const context = canvas.getContext('2d');
-    const image = context.createImageData(FACE, FACE);
-    for (let y = 0; y < FACE; y++) {
-      for (let x = 0; x < FACE; x++) {
+    const image = context.createImageData(size, size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
         const c = pixels[(from.y + y) * SIZE + from.x + x];
         if (!c) continue;
-        image.data.set([...color(c), 255], (y * FACE + x) * 4);
+        image.data.set([...color(c), 255], (y * size + x) * 4);
       }
     }
     context.putImageData(image, 0, 0);
     return canvas.toDataURL();
   }
 
-  return (species) => {
-    if (cache.has(species)) return cache.get(species);
+  return (species, options = {}) => {
+    const key = `${species}.${!!options.shiny}.${!!options.full}`;
+    if (cache.has(key)) return cache.get(key);
     let url = null;
     try {
       sheets ??= findTable(view, (at, i) => view.getUint16(at + 4, true) === 0x800 && view.getUint16(at + 6, true) === i, 1);
       palettes ??= findTable(view, (at, i) => view.getUint16(at + 4, true) === i && view.getUint16(at + 6, true) === 0);
-      if (sheets !== null && palettes !== null && species > 0) url = draw(species);
+      // La tabla shiny numera sus paletas desde 5000.
+      if (options.shiny) shinyPalettes ??= findTable(view, (at, i) => view.getUint16(at + 4, true) === i + 5000 && view.getUint16(at + 6, true) === 0);
+      const colors = options.shiny ? shinyPalettes : palettes;
+      if (sheets !== null && palettes !== null && colors !== null && species > 0) url = draw(species, options);
     } catch (_) { /* sin cara: la tarjeta se muestra igual */ }
-    cache.set(species, url);
+    cache.set(key, url);
     return url;
   };
 }

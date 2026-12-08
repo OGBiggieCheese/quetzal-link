@@ -1,6 +1,7 @@
 // Interfaz: une las pantallas de la página con la sala.
 import { WIDTH, HEIGHT } from './engine.js';
 import { AudioOut } from './media.js';
+import { celebrate } from './sparkle.js';
 import { initInput, PAD_BUTTONS, configurePad, listenPad, savePad } from './input.js';
 import { HostRoom, GuestRoom } from './room.js';
 import * as store from './store.js';
@@ -225,7 +226,7 @@ swipe($('side'));
 $('edge').addEventListener('pointerdown', (e) => e.currentTarget.setPointerCapture(e.pointerId));
 $('edge').onclick = (e) => { if (!e.detail) openDrawer(!drawerOpen()); }; // teclado
 document.addEventListener('pointerdown', (e) => {
-  if (drawerOpen() && !e.target.closest('#side, #edge, #menu, #battle, #game header')) openDrawer(false);
+  if (drawerOpen() && !e.target.closest('#side, #edge, #menu, #battle, #sparkle, #game header')) openDrawer(false);
 });
 $('menu').onclick = () => openDrawer(!drawerOpen());
 
@@ -362,10 +363,10 @@ function showSummary(done) {
 
 // La cara sale de la ROM de este dispositivo. Sin ROM, la tarjeta va sin ella.
 let faces = null; // { hash, get }
-function faceOf(mon) {
+function faceOf(mon, options) {
   if (!rom || !mon.dex) return null;
   if (faces?.hash !== rom.hash) faces = { hash: rom.hash, get: createFaces(rom.bytes) };
-  return faces.get(mon.dex);
+  return faces.get(mon.dex, options);
 }
 
 function drawTeams() {
@@ -413,26 +414,45 @@ function alertRare(before, next) {
     keys(entry, seat).forEach((m) => rareSeen.set(m.key, now));
     if (!fresh.length) return;
     const who = seat === mySeat ? 'en tu mapa' : `cerca de ${names[seat]}`;
-    const list = fresh.map((m) => `${rareKind(m)}: ${m.name}`).join(', ');
-    showAlert(seat, `✨ ¡${list}! (${who})`, 10000, true);
-    navigator.vibrate?.([120, 80, 120]);
+    party(seat, fresh, who);
   });
 }
 
-function alertBattle(seat) {
-  showAlert(seat, `⚔ ${names[seat]} en combate · ver`, 6000, false);
+// Tarjeta en la esquina y campanitas; si es en tu mapa, además vibra. Al tocarla
+// se mira la pantalla de quien lo tiene.
+function party(seat, found, who) {
+  const mine = seat === mySeat;
+  // Se celebra el más raro; los demás quedan en el cartel.
+  const best = [...found].sort((a, b) => (b.shiny + b.radiant * 2) - (a.shiny + a.radiant * 2))[0];
+  const more = found.length > 1 ? ` y ${found.length - 1} más` : '';
+  celebrate({
+    anchor: $('main-screen'),
+    title: `¡${rareKind(best).toUpperCase()}!`,
+    detail: `${best.name}${more} ${who}`,
+    image: faceOf(best, { shiny: best.shiny, full: true }),
+    radiant: best.radiant,
+    onClick: () => watch(seat),
+  });
+  audio.chime(best.radiant);
+  // Si había un aviso de combate puesto, se quita y vuelve después.
+  if (!$('battle').hidden) alertBattle($('battle').seat);
+  if (mine) navigator.vibrate?.([90, 60, 90, 60, 250]);
 }
 
-// El aviso de shiny manda: uno de combate no lo tapa mientras siga en pantalla.
-function showAlert(seat, text, ms, shiny) {
+// El aviso de shiny o radiante manda: mientras está, el de combate espera.
+function alertBattle(seat) {
   const toast = $('battle');
-  if (!shiny && !toast.hidden && toast.classList.contains('shiny')) return;
-  toast.textContent = text;
-  toast.classList.toggle('shiny', shiny);
+  toast.seat = seat;
+  clearTimeout(toast.timer);
+  if ($('sparkle')) {
+    toast.hidden = true;
+    toast.timer = setTimeout(() => { if (teams[seat]?.battle) alertBattle(seat); }, 500);
+    return;
+  }
+  toast.textContent = `⚔ ${names[seat]} en combate · ver`;
   toast.hidden = false;
   toast.onclick = () => { watch(seat); toast.hidden = true; };
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { toast.hidden = true; }, ms);
+  toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
 }
 
 // ---- Mensajes sobre la pantalla ----
@@ -552,16 +572,15 @@ const monById = (seat, id) => teams[seat]?.team.find((mon) => mon.id === id);
 
 function drawTradeButtons() {
   $('trade-section').hidden = names.length < 2;
-  $('trade-buttons').replaceChildren(...names.map((name, seat) => {
-    if (seat === mySeat) return null;
-    const button = Object.assign(document.createElement('button'), { type: 'button', textContent: `Cambiar con ${name}` });
-    button.onclick = () => offerTrade(seat);
-    return button;
-  }).filter(Boolean));
+  const button = (textContent, onclick) => Object.assign(document.createElement('button'), { type: 'button', textContent, onclick });
+  $('trade-buttons').replaceChildren(...names.flatMap((name, seat) => (seat === mySeat ? [] : [
+    button(`Cambiar con ${name}`, () => offerTrade(seat)),
+    button(`Donar a ${name}`, () => offerGift(seat)),
+  ])));
 }
 
 // Una sola ventana para los tres pasos. Sin `pick` ni `yes`, solo se puede cancelar.
-function tradeWindow({ text, pick, yes, no }) {
+function tradeWindow({ text, pick, yes, yesText = 'Intercambiar', no }) {
   const box = $('trade');
   $('trade-text').textContent = text;
   $('trade-list').replaceChildren(...(pick ? teams[mySeat].team : []).map((mon) => {
@@ -573,6 +592,7 @@ function tradeWindow({ text, pick, yes, no }) {
     return button;
   }));
   $('trade-yes').hidden = !yes;
+  $('trade-yes').textContent = yesText;
   $('trade-yes').onclick = () => { box.close(); yes(); };
   $('trade-no').onclick = () => { box.close(); no(); };
   if (!box.open) box.show();
@@ -598,9 +618,36 @@ function offerTrade(seat) {
   });
 }
 
-function onTrade({ step, from, id, give }) {
+function offerGift(seat) {
+  if (!teams[mySeat]?.team) { notice('Todavía no se puede leer tu equipo'); return; }
+  if (teams[mySeat].team.length < 2) { notice('No puedes donar tu único Pokémon'); return; }
+  if (teams[seat]?.team?.length >= 6) { notice(`${names[seat]} tiene el equipo lleno: que deje un hueco`); return; }
+  $('panel').hidden = true;
+  tradeWindow({
+    text: `¿Qué Pokémon le donas a ${names[seat]}?`,
+    pick: (mine) => tradeWindow({
+      text: `¿Donar ${monText(mine)} a ${names[seat]}? No recibes nada a cambio.`,
+      yesText: 'Donar',
+      yes: () => {
+        room.trade({ step: 'offer', with: seat, id: mine.id, gift: true });
+        notice(`Esperando a que ${names[seat]} lo acepte…`);
+      },
+      no: () => {},
+    }),
+    no: () => {},
+  });
+}
+
+function onTrade({ step, from, id, give, gift }) {
   const no = () => room.trade({ step: 'no', with: from });
-  if (step === 'offer') {
+  if (step === 'offer' && gift) {
+    tradeWindow({
+      text: `${names[from]} te quiere donar ${monText(monById(from, id))}. ¿Lo aceptas?`,
+      yesText: 'Aceptar',
+      yes: () => room.trade({ step: 'answer', with: from, id }),
+      no,
+    });
+  } else if (step === 'offer') {
     if (!teams[mySeat]?.team) { no(); return; }
     tradeWindow({
       text: `${names[from]} te ofrece ${monText(monById(from, id))}. ¿Qué le das a cambio?`,

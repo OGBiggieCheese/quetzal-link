@@ -170,7 +170,23 @@ figcaption { font-size: .8rem; color: #888; }
 #team meter { width: 100%; height: 8px; }
 #team li.fainted { opacity: .45; }
 #battle { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; background: #000; border-color: #ff6b6b; z-index: 6; }
-#battle.shiny { border-color: #ffd54a; color: #ffd54a; }
+
+/* Aviso de shiny y radiantes (js/sparkle.js): pequeño y en una esquina. */
+#sparkle { position: fixed; z-index: 7; display: flex; align-items: center; gap: 6px; padding: 2px 10px 2px 4px; text-align: left; line-height: 1.15; background: #000c; color: #fff; border: 2px solid var(--gold); border-radius: 12px; --gold: #ffd54a; animation: sp-card 3.8s cubic-bezier(.2, 1.5, .4, 1) forwards; }
+#sparkle .icon { position: relative; flex: none; width: 44px; height: 44px; }
+#sparkle img { width: 100%; height: 100%; image-rendering: pixelated; }
+#sparkle .star { position: absolute; left: 50%; top: 50%; width: var(--size); height: var(--size); margin: calc(var(--size) / -2); background: var(--gold); clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); opacity: 0; animation: sp-star .9s ease-out forwards; }
+#sparkle .star:nth-child(odd) { background: #fff; }
+#sparkle .text { display: grid; min-width: 0; font-size: .75rem; }
+#sparkle .text b { color: var(--gold); font-size: .85rem; }
+#sparkle .text * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sparkle.radiant { animation: sp-card 3.8s cubic-bezier(.2, 1.5, .4, 1) forwards, sp-hue 1.2s linear infinite; --gold: #7cf6ff; }
+@keyframes sp-card { 0% { opacity: 0; scale: .5; } 10%, 88% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1; } }
+@keyframes sp-star { 0% { opacity: 0; transform: translate(0, 0) scale(.3); } 25% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(1) rotate(120deg); } }
+@keyframes sp-hue { from { filter: hue-rotate(0); } to { filter: hue-rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  #sparkle .star { display: none; }
+}
 
 /* Mantener el dedo en la pantalla de juego no debe seleccionar emotes ni textos. */
 #game { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -182,7 +198,6 @@ figcaption { font-size: .8rem; color: #888; }
 @media (pointer: coarse) {
   /* Aviso de combate: una etiqueta pequeña, que no tape el juego. */
   #battle { top: 4px; max-width: 70vw; padding: 2px 10px; border-width: 1px; border-radius: 20px; font-size: .7rem; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #battle.shiny { max-width: 90vw; width: max-content; white-space: normal; border-radius: 12px; }
   .keys { display: none; }
   #team li { min-width: 0; width: 48%; }
   #thumbs canvas { width: 104px; }
