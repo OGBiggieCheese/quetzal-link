@@ -21,6 +21,7 @@ export class AudioOut {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.alerts = true; // sonidos de los avisos (se pueden apagar aparte)
     this.volume = 1; // 0 a 1
     this.ring = [new Float32Array(CAPACITY), new Float32Array(CAPACITY)];
     this.write = 0;
@@ -51,16 +52,31 @@ export class AudioOut {
 
   // Campanitas de shiny: se generan aquí, con el mismo volumen que el juego.
   chime(radiant) {
-    if (!this.ctx || this.muted || this.ctx.state !== 'running') return;
     const notes = radiant ? [1047, 1319, 1568, 2093, 1760, 2349, 2637, 3136] : [1319, 1760, 2217, 2637, 2217, 2637, 3520];
+    this.tune(notes, 0.085, 0.35);
+  }
+
+  // Avisos suaves: alguien entra, un regalo, un intercambio o una medalla.
+  jingle(kind) {
+    const [notes, step] = {
+      join: [[784, 1047], 0.12],
+      gift: [[880, 1109, 1319, 1760], 0.13],
+      trade: [[659, 880, 659, 988], 0.11],
+      badge: [[523, 659, 784, 1047, 784, 1047], 0.14],
+    }[kind];
+    this.tune(notes, step, 0.22);
+  }
+
+  tune(notes, step, loud) {
+    if (!this.ctx || this.muted || !this.alerts || this.ctx.state !== 'running') return;
     notes.forEach((frequency, i) => {
-      const at = this.ctx.currentTime + i * 0.085;
+      const at = this.ctx.currentTime + i * step;
       const tone = this.ctx.createOscillator();
       const level = this.ctx.createGain();
       tone.type = 'triangle';
       tone.frequency.value = frequency;
       level.gain.setValueAtTime(0, at);
-      level.gain.linearRampToValueAtTime(0.35, at + 0.01);
+      level.gain.linearRampToValueAtTime(loud, at + 0.01);
       level.gain.exponentialRampToValueAtTime(0.001, at + (i === notes.length - 1 ? 0.9 : 0.25));
       tone.connect(level);
       level.connect(this.gain);

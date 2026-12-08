@@ -49,7 +49,7 @@
       <p id="install-hint" class="hint"></p>
     </div>
     <p class="hint">Tu juego y tu partida se quedan en este dispositivo.</p>
-    <p class="hint">Versión 5.2 de la página.</p>
+    <p class="hint">Versión 5.3 de la página.</p>
     <button id="update" type="button">Actualizar página</button>
     <p><a href="bench.html">Probar el rendimiento de este dispositivo</a></p>
     </div>
@@ -110,8 +110,10 @@
     <span id="stats"></span>
     <span class="grow"></span>
     <button id="toggle-panel" type="button">Cable y chat</button>
+    <button id="club-open" type="button">Grupo</button>
     <button id="mute" type="button">Sonido: sí</button>
     <input type="range" id="volume" min="0" max="100" step="5" aria-label="Volumen" title="Volumen">
+    <button id="alert-sounds" type="button">Avisos: con sonido</button>
     <button id="shot" type="button">Captura</button>
     <button id="adjust" type="button">Controles</button>
     <button id="pad-setup" type="button">Mando</button>
@@ -216,6 +218,16 @@
   </div>
 </dialog>
 
+<dialog id="club">
+  <div class="row tabs">
+    <button type="button" data-view="card">Fichas</button>
+    <button type="button" data-view="podium">Podio</button>
+    <button type="button" data-view="hall">Salón de la fama</button>
+    <button id="club-close" type="button" aria-label="Cerrar">✕</button>
+  </div>
+  <div id="club-body"></div>
+</dialog>
+
 <dialog id="summary">
   <h2>Resumen de la sesión</h2>
   <p id="summary-time" class="hint"></p>
@@ -237,7 +249,7 @@
 document.getElementById('update').onclick = async (event) => {
   event.target.disabled = true;
   event.target.textContent = 'Actualizando…';
-  const files = ['./', 'index.html', 'js/arrow.js', 'styles.css', 'mgba-splitscreen-web.js', 'mgba-splitscreen-web.wasm', 'js/app.js', 'js/emotes.js', 'js/engine.js', 'js/faces.js', 'js/input.js', 'js/media.js', 'js/net.js', 'js/room.js', 'js/sparkle.js', 'js/store.js', 'js/swapfx.js', 'js/team.js', 'js/trade.js'];
+  const files = ['./', 'index.html', 'js/arrow.js', 'js/club.js', 'styles.css', 'mgba-splitscreen-web.js', 'mgba-splitscreen-web.wasm', 'js/app.js', 'js/emotes.js', 'js/engine.js', 'js/faces.js', 'js/input.js', 'js/media.js', 'js/net.js', 'js/room.js', 'js/sparkle.js', 'js/store.js', 'js/swapfx.js', 'js/team.js', 'js/trade.js'];
   await Promise.allSettled(files.map((file) => fetch(file, { cache: 'reload' }).then((r) => r.arrayBuffer())));
   location.reload();
 };
