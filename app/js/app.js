@@ -2,6 +2,9 @@
 import { WIDTH, HEIGHT } from './engine.js';
 import { AudioOut } from './media.js';
 import { celebrate } from './sparkle.js';
+import { tradeFx } from './swapfx.js';
+import { guide } from './arrow.js';
+import { createTeamReader } from './team.js';
 import { initInput, PAD_BUTTONS, configurePad, listenPad, savePad } from './input.js';
 import { HostRoom, GuestRoom } from './room.js';
 import * as store from './store.js';
@@ -455,6 +458,17 @@ function alertBattle(seat) {
   toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
 }
 
+// La flecha sigue a la pantalla que se está mirando. Se lee de la consola propia
+// varias veces por segundo; sin ella (modo vídeo), de lo que manda el anfitrión.
+let spotter = null; // { hash, read }
+setInterval(() => {
+  if ($('game').hidden || !room) { guide($('main-canvas'), []); return; }
+  if (rom && spotter?.hash !== rom.hash) spotter = { hash: rom.hash, read: createTeamReader(rom.bytes) };
+  const engine = room.engine;
+  const entry = engine && spotter?.read ? spotter.read(engine.wram(watching), engine.iwram(watching)) : teams[watching];
+  guide($('main-canvas'), entry?.rare || []);
+}, 150);
+
 // ---- Mensajes sobre la pantalla ----
 
 const LANES = 6;
@@ -752,6 +766,10 @@ const ui = {
   cable: drawCable,
   teams: showTeams,
   trade: onTrade,
+  traded({ a, b, gift }) {
+    const side = ({ who, mon }) => ({ who, name: mon?.name, image: mon ? faceOf(mon, { full: true }) : null });
+    tradeFx({ anchor: $('main-screen'), a: side(a), b: side(b), gift });
+  },
   pings(next) {
     pings = next;
     drawLobbyPings();

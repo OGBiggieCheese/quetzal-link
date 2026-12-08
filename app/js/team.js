@@ -57,9 +57,28 @@ function isRadiant(wram, iwram, slot) {
   return (wram[at + 19] & 0x10) !== 0 && roll <= (RADIANT_LIMITS[wram[block2 + RADIANT_ODDS]] ?? 0);
 }
 
+const PLAYER = 255;
+const COORDS = 16;            // casilla x e y dentro de cada objeto
+const CALLBACK = 0x2644;      // gMain.callback2, en la RAM interna
+const OVERWORLD = 0x080c29fd; // valor mientras se camina por el mapa
+
+// Casilla del jugador, solo si el mapa está en pantalla (para la flecha).
+function playerSpot(wram, iwram) {
+  const callback = new DataView(iwram.buffer, iwram.byteOffset, iwram.byteLength).getUint32(CALLBACK, true);
+  if (callback !== OVERWORLD) return null;
+  for (let i = 0; i < 16; i++) {
+    const at = OBJECTS + i * OBJECT_SIZE;
+    if (wram[at] & 1 && wram[at + 8] === PLAYER) return spot(wram, at);
+  }
+  return null;
+}
+
+const spot = (wram, at) => [0, 2].map((o) => ((wram[at + COORDS + o] | (wram[at + COORDS + o + 1] << 8)) << 16) >> 16);
+
 // Devuelve los salvajes del mapa que son shiny, radiantes o ambos.
 function findRare(wram, iwram, species) {
   const found = [];
+  const player = playerSpot(wram, iwram);
   for (let i = 0; i < 16; i++) {
     const at = OBJECTS + i * OBJECT_SIZE;
     const local = wram[at + 8];
@@ -77,7 +96,8 @@ function findRare(wram, iwram, species) {
     const name = species(dex) || 'un Pokémon';
     // El número propio del salvaje distingue a dos iguales en el mismo sitio.
     const own = slot < WILD_SLOTS ? wram.subarray(WILD_DATA + slot * MON_SIZE, WILD_DATA + slot * MON_SIZE + 4).join('-') : '';
-    found.push({ key: `${wram[at + 10]}.${wram[at + 9]}.${local}.${graphic}.${own}`, dex, name, shiny, radiant });
+    const [x, y] = spot(wram, at);
+    found.push({ key: `${wram[at + 10]}.${wram[at + 9]}.${local}.${graphic}.${own}`, dex, name, shiny, radiant, ...(player && { dx: x - player[0], dy: y - player[1] }) });
   }
   return found;
 }
