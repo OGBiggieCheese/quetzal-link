@@ -59,15 +59,97 @@ export function initInput(touchRoot) {
   touchRoot.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
+// ---- Mando ----
+// Sin configurar se usa la disposición estándar. Quien tenga un mando con los
+// botones en otro orden los asigna una vez y queda guardado para ese modelo.
+
+export const PAD_BUTTONS = ['a', 'b', 'l', 'r', 'start', 'select', 'up', 'down', 'left', 'right'];
+
+let configuring = false;
+const maps = new Map(); // asignación guardada por modelo de mando
+
+const connected = () => [...(navigator.getGamepads?.() || [])].filter(Boolean);
+
+function mapOf(id) {
+  if (!maps.has(id)) {
+    try {
+      maps.set(id, JSON.parse(localStorage.getItem(`pad:${id}`)));
+    } catch (_) {
+      maps.set(id, null);
+    }
+  }
+  return maps.get(id);
+}
+
+export function savePad(id, map) {
+  maps.set(id, map);
+  if (map) localStorage.setItem(`pad:${id}`, JSON.stringify(map));
+  else localStorage.removeItem(`pad:${id}`);
+}
+
+// Algunos mandos dan la cruceta como un solo eje: 8 direcciones desde arriba, en
+// el sentido del reloj, y un valor fuera de rango cuando está suelta.
+const hatDirection = (value) => (Math.abs(value) > 1.05 ? -1 : Math.round((value + 1) * 3.5));
+
+function isPressed(gp, bind) {
+  if (bind.button !== undefined) return !!gp.buttons[bind.button]?.pressed;
+  const value = gp.axes[bind.axis] ?? 0;
+  if (bind.hat === undefined) return value * bind.sign > 0.5;
+  const now = hatDirection(value);
+  return now >= 0 && [7, 0, 1].includes((now - bind.hat + 8) % 8); // incluye las diagonales
+}
+
 export function readKeys() {
   let pad = 0;
-  for (const gp of navigator.getGamepads?.() || []) {
-    if (!gp) continue;
-    for (const [index, name] of Object.entries(PAD)) if (gp.buttons[index]?.pressed) pad |= BITS[name];
+  for (const gp of configuring ? [] : connected()) {
+    const map = mapOf(gp.id);
+    if (map) {
+      for (const [name, bind] of Object.entries(map)) if (isPressed(gp, bind)) pad |= BITS[name];
+    } else {
+      for (const [index, name] of Object.entries(PAD)) if (gp.buttons[index]?.pressed) pad |= BITS[name];
+    }
     if (gp.axes[0] < -0.5) pad |= BITS.left;
     if (gp.axes[0] > 0.5) pad |= BITS.right;
     if (gp.axes[1] < -0.5) pad |= BITS.up;
     if (gp.axes[1] > 0.5) pad |= BITS.down;
   }
   return keyboard | touch | pad;
+}
+
+// Mientras se asignan botones, el mando no mueve el juego.
+export function configurePad(on) {
+  configuring = on;
+}
+
+const snapshot = () => connected().map((gp) => ({ id: gp.id, index: gp.index, buttons: gp.buttons.map((b) => b.pressed), axes: [...gp.axes] }));
+
+// Qué está pulsado ahora respecto del mando en reposo, o null.
+function pressedSince(rest, now) {
+  const button = now.buttons.findIndex((pressed, n) => pressed && !rest.buttons[n]);
+  if (button >= 0) return { id: now.id, bind: { button } };
+  for (let axis = 0; axis < now.axes.length; axis++) {
+    const value = now.axes[axis];
+    const old = rest.axes[axis];
+    if (Math.abs(value) > 1.05) continue; // cruceta suelta
+    if (Math.abs(old) > 1.05) return { id: now.id, bind: { axis, hat: hatDirection(value) } };
+    if (Math.abs(value - old) > 0.6 && Math.abs(value) > 0.6) return { id: now.id, bind: { axis, sign: Math.sign(value) } };
+  }
+  return null;
+}
+
+// Devuelve una función que da cada pulsación nueva una sola vez: hay que soltar
+// todo antes de que cuente la siguiente.
+export function listenPad() {
+  const rest = new Map();
+  let held = true;
+  return () => {
+    let pressed = null;
+    for (const now of snapshot()) {
+      if (!rest.has(now.index)) rest.set(now.index, { buttons: now.buttons.map(() => false), axes: now.axes });
+      pressed = pressed || pressedSince(rest.get(now.index), now);
+    }
+    const fresh = held ? null : pressed;
+    held = !!pressed;
+    return fresh;
+  };
 }

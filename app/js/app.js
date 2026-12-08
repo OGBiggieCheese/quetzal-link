@@ -1,7 +1,7 @@
 // Interfaz: une las pantallas de la página con la sala.
 import { WIDTH, HEIGHT } from './engine.js';
 import { AudioOut } from './media.js';
-import { initInput } from './input.js';
+import { initInput, PAD_BUTTONS, configurePad, listenPad, savePad } from './input.js';
 import { HostRoom, GuestRoom } from './room.js';
 import * as store from './store.js';
 import { createFaces } from './faces.js';
@@ -982,6 +982,56 @@ document.addEventListener('visibilitychange', () => {
     navigator.wakeLock.request('screen').then((lock) => { wakeLock = lock; }).catch(() => {});
   }
 });
+
+// ---- Asignar los botones de un mando ----
+
+const PAD_LABELS = { a: 'A', b: 'B', l: 'L', r: 'R', start: 'Start', select: 'Select', up: 'Arriba', down: 'Abajo', left: 'Izquierda', right: 'Derecha' };
+let padSetup = null; // { step, id, map, listen, timer }
+
+function padText() {
+  $('pad-text').textContent = padSetup.id
+    ? `Pulsa en tu mando: ${PAD_LABELS[PAD_BUTTONS[padSetup.step]]} (${padSetup.step + 1} de ${PAD_BUTTONS.length})`
+    : 'Conecta tu mando y pulsa cualquiera de sus botones.';
+  $('pad-skip').hidden = $('pad-reset').hidden = !padSetup.id;
+}
+
+function closePad(message) {
+  if (!padSetup) return;
+  clearInterval(padSetup.timer);
+  padSetup = null;
+  configurePad(false);
+  $('pad').close();
+  if (message) notice(message);
+}
+
+function nextPadStep() {
+  padSetup.step++;
+  if (padSetup.step < PAD_BUTTONS.length) { padText(); return; }
+  savePad(padSetup.id, padSetup.map);
+  closePad('✓ Mando configurado');
+}
+
+$('pad-setup').onclick = () => {
+  closePad();
+  configurePad(true);
+  padSetup = { step: 0, id: null, map: {} };
+  const listen = listenPad();
+  padSetup.timer = setInterval(() => {
+    const heard = listen();
+    if (!heard) return;
+    if (!padSetup.id) { padSetup.id = heard.id; padText(); }
+    else if (heard.id === padSetup.id) {
+      padSetup.map[PAD_BUTTONS[padSetup.step]] = heard.bind;
+      nextPadStep();
+    }
+  }, 50);
+  padText();
+  $('pad').show();
+  document.activeElement?.blur();
+};
+$('pad-skip').onclick = () => nextPadStep();
+$('pad-reset').onclick = () => { savePad(padSetup.id, null); closePad('El mando vuelve a la disposición normal'); };
+$('pad-close').onclick = () => closePad();
 
 // ---- Ajuste de los controles táctiles ----
 
