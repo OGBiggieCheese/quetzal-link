@@ -62,26 +62,69 @@ function blank(height) {
   return { canvas, context };
 }
 
-// Foto al ganar una medalla: el equipo de todos en ese momento, primero quien ganó.
-// players: [{ name, color, badges, winner, team: [{ image, level, fainted }] }]
-export async function drawPhoto({ title, date, players }) {
-  const block = 262;
-  const { canvas, context } = blank(HEAD + players.length * (block + GAP) + FOOT);
-  write(context, title, WIDTH / 2, 100, 54, '#ffd54a', { align: 'center', weight: 600, max: WIDTH - MARGIN * 2 });
-  write(context, date, WIDTH / 2, 156, 32, '#999', { align: 'center' });
-  let y = HEAD;
-  for (const player of players) {
-    box(context, MARGIN, y, WIDTH - MARGIN * 2, block, 28, player.color, player.winner ? 6 : 3);
-    write(context, player.name, MARGIN + 32, y + 66, 46, player.color, { weight: 700, max: 460 });
-    for (let i = 0; i < 8 && player.badges !== undefined; i++) {
-      context.beginPath();
-      context.arc(WIDTH - MARGIN - 44 - (7 - i) * 40, y + 50, 14, 0, Math.PI * 2);
-      context.fillStyle = i < player.badges ? '#ffd54a' : '#000';
-      context.fill();
-      context.strokeStyle = i < player.badges ? '#fff' : '#555';
-      context.lineWidth = 3;
-      context.stroke();
+// El equipo de quien ganó, en grande: hasta tres por fila, centrados.
+async function stars(context, team, y, color) {
+  const list = team.slice(0, 6);
+  const images = await Promise.all(list.map((mon) => load(mon.image)));
+  const width = 308;
+  context.imageSmoothingEnabled = false;
+  list.forEach((mon, i) => {
+    const row = Math.floor(i / 3);
+    const inRow = Math.min(3, list.length - row * 3);
+    const x = (WIDTH - inRow * width) / 2 + (i % 3) * width;
+    const top = y + row * 300;
+    box(context, x + 10, top, width - 20, 284, 26, '#333', 3);
+    const glow = context.createRadialGradient(x + width / 2, top + 116, 10, x + width / 2, top + 116, 130);
+    glow.addColorStop(0, `${color}55`);
+    glow.addColorStop(1, `${color}00`);
+    context.fillStyle = glow;
+    context.fillRect(x + 12, top + 2, width - 24, 232);
+    const image = images[i];
+    if (image) {
+      const scale = Math.min(224 / image.width, 192 / image.height);
+      context.globalAlpha = mon.fainted ? 0.35 : 1;
+      context.drawImage(image, x + (width - image.width * scale) / 2, top + 10 + (192 - image.height * scale) / 2, image.width * scale, image.height * scale);
+      context.globalAlpha = 1;
     }
+    write(context, mon.name || '', x + width / 2, top + 238, 32, '#fff', { align: 'center', weight: 600, max: width - 40 });
+    write(context, `Nv ${mon.level}`, x + width / 2, top + 270, 24, '#aaa', { align: 'center' });
+  });
+}
+
+function medals(context, count, x, y, radius, step) {
+  for (let i = 0; i < 8 && count !== undefined; i++) {
+    context.beginPath();
+    context.arc(x + i * step, y, radius, 0, Math.PI * 2);
+    context.fillStyle = i < count ? '#ffd54a' : '#000';
+    context.fill();
+    context.strokeStyle = i < count ? '#fff' : '#555';
+    context.lineWidth = 3;
+    context.stroke();
+  }
+}
+
+// Foto al ganar una medalla: quien ganó en grande y el resto debajo.
+// players: [{ name, color, badges, winner, team: [{ image, name, level, fainted }] }]
+export async function drawPhoto({ title, date, players }) {
+  const [first, ...others] = players;
+  const rows = Math.ceil(Math.min(6, first.team.length) / 3);
+  const big = 170 + rows * 300;
+  const block = 262;
+  const { canvas, context } = blank(HEAD + big + GAP + others.length * (block + GAP) + FOOT);
+  write(context, title, WIDTH / 2, 100, 60, '#ffd54a', { align: 'center', weight: 700, max: WIDTH - MARGIN * 2 });
+  write(context, date, WIDTH / 2, 158, 34, '#999', { align: 'center' });
+
+  let y = HEAD;
+  box(context, 20, y, WIDTH - 40, big, 36, first.color, 6);
+  write(context, first.name, WIDTH / 2, y + 68, 56, first.color, { align: 'center', weight: 700, max: WIDTH - 120 });
+  medals(context, first.badges, WIDTH / 2 - 3.5 * 62, y + 116, 22, 62);
+  await stars(context, first.team, y + 158, first.color);
+  y += big + GAP;
+
+  for (const player of others) {
+    box(context, MARGIN, y, WIDTH - MARGIN * 2, block, 28, player.color, 3);
+    write(context, player.name, MARGIN + 32, y + 66, 46, player.color, { weight: 700, max: 460 });
+    medals(context, player.badges, WIDTH - MARGIN - 324, y + 50, 14, 40);
     await squad(context, player.team, y + 96);
     y += block + GAP;
   }

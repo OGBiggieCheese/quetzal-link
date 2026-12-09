@@ -33,13 +33,15 @@ button:disabled { opacity: .5; cursor: default; }
 #lobby-players li[data-level="bad"]::after { color: #ff6b6b; }
 .ping-good { color: #6fd3b2; }
 #trainer { margin: 4px 0; font-size: .8rem; color: #aaa; text-align: center; flex-basis: 100%; }
-#summary, #photo { max-width: min(460px, 92vw); padding: 20px 24px; background: #000; color: #fff; border: 2px solid #ffffff73; border-radius: 16px; }
+#summary, #photo { max-width: min(560px, 94vw); padding: 20px 24px; background: #000; color: #fff; border: 2px solid #ffffff73; border-radius: 16px; }
 #summary::backdrop, #photo::backdrop { background: #000c; }
 #summary h2, #photo h2 { margin: 0 0 10px; font-size: 1.1rem; font-weight: 400; }
 #summary-card, #photo-card { min-height: 120px; margin-bottom: 14px; }
 #summary-card canvas, #photo-card canvas { display: block; margin: 0 auto; width: auto; height: auto; aspect-ratio: auto; image-rendering: auto; max-width: 100%; max-height: 66vh; max-height: 66dvh; border: 1px solid #333; border-radius: 12px; }
 #summary .row, #photo .row { justify-content: center; }
-#photo-toast { position: fixed; z-index: 6; bottom: 72px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; padding: 6px 14px; background: #000; border: 2px solid #ffd54a; border-radius: 20px; font-size: .85rem; }
+#photo-toast { position: fixed; z-index: 6; top: 84px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 70vw; padding: 6px 16px; background: #000; border: 2px solid #ffd54a; border-radius: 20px; color: #ffd54a; font-size: .85rem; animation: toast-glow 1.4s ease-in-out infinite alternate; }
+@media (pointer: coarse) { #photo-toast { top: 62px; font-size: .75rem; padding: 4px 12px; } }
+@keyframes toast-glow { to { box-shadow: 0 0 16px #ffd54a99; } }
 #trade p { margin: 6px 0 10px; }
 #trade-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
 #trade-list button { display: flex; align-items: center; gap: 8px; padding: 4px 8px; text-align: left; min-width: 0; font-size: .85rem; }
@@ -301,11 +303,13 @@ figcaption { font-size: .8rem; color: #888; }
 .fall { background: radial-gradient(circle, #000a 20%, #000e); animation: fall-in 3.2s both; }
 .fall .flash, .wipe .flash { position: absolute; inset: 0; background: var(--tone, #ff2b2b); opacity: 0; animation: fall-flash .5s .15s ease-out; }
 .fall .stage, .wipe .fallen > div { position: relative; }
-.fall .stage { width: 52cqh; height: 52cqh; animation: fall-shake .55s .2s linear 2; }
+.fall { gap: 7cqh; }
+.fall .stage { width: 48cqh; height: 48cqh; animation: fall-shake .55s .2s linear 2; }
 .fall .stage img, .wipe .fallen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
 .fall .victim { animation: fall-down .8s 1.5s cubic-bezier(.5, 0, 1, .6) forwards; filter: drop-shadow(0 0 10px var(--tone)); }
 .fall .soul { opacity: 0; filter: brightness(0) invert(1) drop-shadow(0 0 8px var(--tone)); animation: fall-soul 1.3s 1.9s ease-out; }
-.fall canvas.blow { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; image-rendering: auto; background: none; border: 0; }
+.fall canvas.blow { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; image-rendering: auto; background: none; border: 0; opacity: .72; } /* que las partículas no tapen al Pokémon */
+.fall.splash canvas.blow { opacity: 1; }
 .fall .text { position: relative; display: grid; gap: 2px; animation: fall-text .4s 1.7s ease-out both; }
 .fall .text b { font-size: clamp(1rem, 9cqh, 1.8rem); color: var(--tone); }
 .fall .text span { font-size: clamp(.7rem, 5cqh, 1rem); }
@@ -327,7 +331,7 @@ figcaption { font-size: .8rem; color: #888; }
 @keyframes orbit { 0%, 100% { opacity: 1; translate: -22cqh 0; scale: .9; } 25% { opacity: 1; translate: 0 5cqh; scale: 1.2; } 50% { opacity: 1; translate: 22cqh 0; scale: .9; } 75% { opacity: 1; translate: 0 -5cqh; scale: .6; } }
 /* Lucha: un puñetazo lo manda al cielo y queda un destello. */
 .fall.punch .victim { animation: punch-fly .9s .55s cubic-bezier(.2, .6, .6, 1) forwards; }
-.fall .fist { width: 55%; height: 55%; left: 20%; top: 40%; opacity: 0; animation: punch-hit .7s .2s ease-in; }
+.fall .fist { width: 80%; height: 80%; left: 8%; top: 28%; z-index: 1; opacity: 0; animation: punch-hit .7s .2s ease-in; }
 .fall .twinkle { width: 18%; height: 18%; left: 100%; top: -18%; opacity: 0; animation: twinkle .7s 1.45s ease-out; }
 @keyframes punch-hit { 0% { opacity: 0; translate: -120% 150%; scale: .6; } 30% { opacity: 1; } 55% { opacity: 1; translate: 0 0; scale: 1.5; } 100% { opacity: 0; translate: 30% -40%; scale: 1.3; } }
 @keyframes punch-fly { to { translate: 66% -78%; rotate: 900deg; scale: .02; } }
@@ -463,7 +467,11 @@ figcaption { font-size: .8rem; color: #888; }
 .fx .notice { position: absolute; left: 6%; right: 6%; top: 6px; padding: 6px 10px; background: #000e; border: 2px solid #ffd54a; border-radius: 20px; text-align: center; font-size: .85rem; animation: fx-pop 4s both; }
 
 /* Casino (js/casino.js). */
-#casino .row { justify-content: center; align-items: center; flex-wrap: wrap; }
+#casino .chips, #casino .bets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 100%; }
+#casino .bets > * { min-width: 0; }
+#casino .play { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 10px; }
+#casino button.go { width: 100%; padding: 10px; background: #ffd54a; border-color: #ffd54a; color: #000; font-size: 1rem; font-weight: 700; }
+#casino button.go:active { background: #ffe58a; }
 #casino button, #casino select { padding: 5px 10px; font-size: .85rem; }
 #casino button[aria-pressed="true"] { background: #ffd54a33; border-color: #ffd54a; }
 #casino p { margin: 6px 0; }
@@ -701,10 +709,21 @@ figcaption { font-size: .8rem; color: #888; }
 }
 
 /* Cinco pestañas en Grupo y la ayuda de las reacciones, sin desbordar. */
-#club .tabs { flex-wrap: wrap; justify-content: center; }
-#club .tabs button { flex: 1 0 auto; padding: 5px 8px; font-size: .8rem; white-space: nowrap; }
+#club .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+#club .tabs button { min-width: 0; padding: 6px 4px; font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Historial: una ficha por jugador con los números en grande. */
+#club .record { margin-top: 10px; padding: 10px; border: 2px solid #444; border-radius: 14px; }
+#club .record .who { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+#club .record h3 { margin: 0; text-transform: none; letter-spacing: 0; font-size: 1.05rem; color: inherit; }
+#club .record .who span { color: #aaa; font-size: .75rem; }
+#club .record .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+#club .record .tiles div { display: grid; justify-items: center; padding: 6px 2px; border: 1px solid #333; border-radius: 10px; }
+#club .record .tiles b { font-size: 1.35rem; font-weight: 600; color: #fff; }
+#club .record .tiles b.zero { color: #555; }
+#club .record .tiles small { color: #999; }
+* { scrollbar-width: thin; scrollbar-color: #555 transparent; }
 #emotes .emote-hint { min-width: 0; white-space: normal; }
-#club .hall figure.fallen { border-color: #666; }
+#club .hall figure.fallen { padding-top: 14px; border: 2px solid #555; border-radius: 48px 48px 10px 10px; background: linear-gradient(#1c1c1c, #070707); box-shadow: 0 3px 0 #2a2a2a; }
 
 /* Móvil en horizontal: ventanas a todo el alto y tarjeta de shiny bajo los botones. */
 @media (pointer: coarse) and (orientation: landscape) {

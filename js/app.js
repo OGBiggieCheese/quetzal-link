@@ -585,7 +585,7 @@ async function takePhoto(entries, winner) {
       color: colorOf(seat),
       winner: seat === winner,
       badges: entries[seat]?.trainer?.badges,
-      team: (entries[seat]?.team || []).map((mon) => ({ image: faceOf(mon, { full: true }), level: mon.level, fainted: !mon.hp })),
+      team: (entries[seat]?.team || []).map((mon) => ({ image: faceOf(mon, { full: true }), name: mon.name, level: mon.level, fainted: !mon.hp })),
     }))
     .filter((player) => player.team.length)
     .sort((a, b) => b.winner - a.winner);
