@@ -1096,8 +1096,8 @@ const ui = {
     $('lobby-players').replaceChildren(...list.map((name) => Object.assign(document.createElement('li'), { textContent: name })));
     drawLobbyPings();
     $('start').hidden = !host;
-    if (host) localStorage.setItem('last-room', JSON.stringify({ code, mode, at: Date.now() }));
-    else $('lobby-mode').textContent += ' · El anfitrión guarda una copia de tu partida.';
+    if (!document.body.classList.contains('spectator')) localStorage.setItem('last-room', JSON.stringify({ code, mode, host: !!host, at: Date.now() }));
+    if (!host) $('lobby-mode').textContent += ' · El anfitrión guarda una copia de tu partida.';
   },
   friendSave(name, bytes) {
     writing = writing.then(() => store.putFriendSave(name, bytes))
@@ -1255,7 +1255,7 @@ async function enter(create, previous, spectator = false) {
 function lastRoom() {
   try {
     const last = JSON.parse(localStorage.getItem('last-room'));
-    return last && Date.now() - last.at < 86400000 && /^[A-Z0-9]{6}$/.test(last.code) ? last : null;
+    return last && Date.now() - last.at < 7 * 86400000 && /^[A-Z0-9]{6}$/.test(last.code) ? last : null;
   } catch (_) {
     return null;
   }
@@ -1266,8 +1266,15 @@ const dropSession = () => store.putFile('session', null).catch(() => {});
 async function offerReopen() {
   const last = lastRoom();
   if (!last) return;
+  if (last.host === false) {
+    // Entraste como invitado: se vuelve a entrar con el mismo código.
+    $('reopen').textContent = `Volver a la sala ${last.code}`;
+    $('reopen').hidden = false;
+    $('reopen').onclick = () => { $('code').value = last.code; enter(false); };
+    return;
+  }
   const photo = await store.getFile('session').catch(() => null);
-  const usable = photo?.code === last.code && photo.romHash === rom?.hash && Date.now() - photo.at < 86400000;
+  const usable = photo?.code === last.code && photo.romHash === rom?.hash && Date.now() - photo.at < 7 * 86400000;
   $('reopen').textContent = usable ? `Continuar la partida ${last.code}` : `Reabrir la sala ${last.code}`;
   $('reopen').hidden = false;
   $('reopen').onclick = () => {
