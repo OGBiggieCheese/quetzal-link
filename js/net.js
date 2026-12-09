@@ -7,7 +7,7 @@ export const KEYS = 2;
 export const VIDEO = 3;
 export const AUDIO = 4;
 
-export const RECORD = 11; // bytes por fotograma: 4 teclas de 16 bits, marcas, intercambio y donación
+export const RECORD = 16; // bytes por fotograma: 4 teclas de 16 bits, marcas, intercambio, donación y dinero
 export const SPEEDS = [1, 2, 4];
 const CABLE_CHANGE = 0x10;
 const BACKLOG_LIMIT = 64 * 1024;
@@ -76,8 +76,11 @@ export function makeRecord(keys, speedIndex, cable, resync, trade, money) {
       record[10] = low === trade.a ? 1 : 2;
     }
   }
-  // Dinero: comparte byte con la donación, pero nunca van en el mismo fotograma.
-  if (money && !trade) record[10] = 1 + money.index * 4 + money.seat;
+  // Dinero que sube o baja: de quién y cuánto.
+  if (money) {
+    record[11] = 1 + money.seat;
+    view.setInt32(12, money.delta, true);
+  }
   return record;
 }
 
@@ -99,7 +102,7 @@ export function readRecord(record, count) {
     speed: SPEEDS[(flags >> 5) & 3] || 1,
     resync: Boolean(flags & RESYNC),
     trade: readTrade(record[9], record[10]),
-    money: !record[9] && record[10] ? { seat: (record[10] - 1) % 4, index: Math.floor((record[10] - 1) / 4) } : null,
+    money: record[11] ? { seat: record[11] - 1, delta: view.getInt32(12, true) } : null,
     cable: flags & CABLE_CHANGE ? Array.from({ length: count }, (_, i) => (flags >> i) & 1) : null,
   };
 }

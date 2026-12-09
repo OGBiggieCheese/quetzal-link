@@ -1,5 +1,7 @@
 // Ventana «Grupo»: ficha de cada entrenador, reto, podio y salón de la fama.
+import { icon } from './icons.js';
 import { clock, winnerText, CAPTURE_POINTS } from './challenge.js';
+import { totals, clearTotals } from './stats.js';
 
 const FAME_KEY = 'fame';
 const FAME_MAX = 60;
@@ -28,7 +30,39 @@ export function addFame(entries) {
   } catch (_) { /* sin sitio: se queda como estaba */ }
 }
 
-const kind = (m) => (m.shiny && m.radiant ? '✨ Shiny radiante' : m.radiant ? '🌈 Radiante' : '✨ Shiny');
+// ---- Cementerio (modo Nuzlocke): también se guarda en este dispositivo ----
+
+const GRAVES_KEY = 'graveyard';
+const GRAVES_MAX = 120;
+
+export function graves() {
+  try {
+    return JSON.parse(localStorage.getItem(GRAVES_KEY)) || [];
+  } catch (_) {
+    return [];
+  }
+}
+
+// entry: { key, who, name, level, place, image }. Cada Pokémon cae una sola vez.
+export function addGrave(entry) {
+  const list = graves();
+  if (list.some((m) => m.key === entry.key)) return false;
+  try {
+    localStorage.setItem(GRAVES_KEY, JSON.stringify([{ ...entry, at: Date.now() }, ...list].slice(0, GRAVES_MAX)));
+  } catch (_) {
+    return false;
+  }
+  return true;
+}
+
+const kind = (m) => (m.shiny && m.radiant ? ['shine', 'Shiny radiante'] : m.radiant ? ['rainbow', 'Radiante'] : ['shine', 'Shiny']);
+
+// Etiqueta con un icono delante del texto.
+function tagged(tag, className, name, text) {
+  const node = el(tag, className);
+  node.append(icon(name), ` ${text}`);
+  return node;
+}
 
 // ---- Vistas ----
 
@@ -49,7 +83,9 @@ function trainerCard({ names, teams, colorOf, faceOf, money }, seat) {
     medals.title = `${trainer.badges} de 8 medallas`;
     for (let i = 0; i < 8; i++) medals.append(el('i', i < trainer.badges ? 'won' : ''));
     const found = fame().filter((m) => m.who === names[seat]).length;
-    box.append(medals, el('p', 'data', `${money(trainer.money)} · ${trainer.hours} h ${trainer.minutes} min · ${found} ✨`));
+    const data = el('p', 'data', `${money(trainer.money)} · ${trainer.hours} h ${trainer.minutes} min · ${found} `);
+    data.append(icon('shine'));
+    box.append(medals, data);
   }
   const team = el('div', 'squad');
   for (const mon of entry.team) {
@@ -86,7 +122,9 @@ function podium({ names, teams, colorOf }) {
       const row = el('p');
       const name = el('b', '', p.name);
       name.style.color = colorOf(p.seat);
-      row.append(el('span', '', ['🥇', '🥈', '🥉'][place] || '·'), name, el('span', 'value', text(p.v)));
+      const rank = el('span', `place p${place}`, place < 3 ? '' : '·');
+      if (place < 3) rank.append(icon('medal'));
+      row.append(rank, name, el('span', 'value', text(p.v)));
       section.append(row);
     });
     box.append(section);
@@ -106,7 +144,7 @@ function hall() {
     if (mon.image) one.append(picture(mon.image));
     one.append(
       el('figcaption', '', mon.name),
-      el('small', '', kind(mon)),
+      tagged('small', '', ...kind(mon)),
       el('small', 'hint', `${mon.who} · ${new Date(mon.at).toLocaleDateString('es', { day: 'numeric', month: 'short' })}`),
     );
     box.append(one);
@@ -114,12 +152,102 @@ function hall() {
   return box;
 }
 
+function graveyard({ colorOf, names }, redraw) {
+  const list = graves();
+  const box = el('div', 'graveyard');
+  if (!list.length) {
+    box.append(el('p', 'hint', 'Aquí quedará cada Pokémon que caiga debilitado mientras jueguen, como en un Nuzlocke.'));
+    return box;
+  }
+  const ranking = el('div', 'podium');
+  const section = el('section');
+  section.append(el('h3', '', 'Menos bajas'));
+  const counts = [...new Set([...names, ...list.map((m) => m.who)])]
+    .map((who) => ({ who, count: list.filter((m) => m.who === who).length }))
+    .sort((a, b) => a.count - b.count);
+  for (const { who, count } of counts) {
+    const row = el('p');
+    const name = el('b', '', who);
+    if (names.includes(who)) name.style.color = colorOf(names.indexOf(who));
+    row.append(name, el('span', 'value', count === 1 ? '1 baja' : `${count} bajas`));
+    section.append(row);
+  }
+  ranking.append(section);
+  const stones = el('div', 'hall');
+  for (const mon of list) {
+    const one = el('figure', 'fallen');
+    if (mon.image) one.append(picture(mon.image));
+    one.append(
+      tagged('figcaption', '', 'grave', mon.name),
+      el('small', '', `Nv ${mon.level}${mon.place ? ` · ${mon.place}` : ''}`),
+      el('small', 'hint', `${mon.who} · ${new Date(mon.at).toLocaleDateString('es', { day: 'numeric', month: 'short' })}`),
+    );
+    stones.append(one);
+  }
+  const reset = Object.assign(el('button', '', 'Vaciar cementerio'), {
+    type: 'button',
+    onclick: () => {
+      if (!confirm('¿Borrar todas las bajas guardadas en este dispositivo?')) return;
+      localStorage.removeItem(GRAVES_KEY);
+      redraw();
+    },
+  });
+  box.append(ranking, stones, reset);
+  return box;
+}
+
+const playTime = (ms) => {
+  const minutes = Math.round(ms / 60000);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+};
+
+function history({ colorOf, names }, redraw) {
+  const all = Object.entries(totals()).sort((a, b) => (b[1].ms || 0) - (a[1].ms || 0));
+  const box = el('div', 'podium');
+  if (!all.length) {
+    box.append(el('p', 'hint', 'Aquí se irá sumando lo que hagan en cada sesión.'));
+    return box;
+  }
+  for (const [who, player] of all) {
+    const section = el('section');
+    const title = el('h3', '', who);
+    if (names.includes(who)) title.style.color = colorOf(names.indexOf(who));
+    section.append(title);
+    const rows = [
+      ['Tiempo jugado', playTime(player.ms || 0)],
+      ['Días', player.days.length],
+      ['Niveles subidos', player.levels || 0],
+      ['Atrapados', player.captures || 0],
+      ['Combates', player.battles || 0],
+      ['Debilitados', player.faints || 0],
+      ['Medallas', player.medals || 0],
+      ['Shinys y radiantes vistos', player.rares || 0],
+    ];
+    for (const [label, value] of rows) {
+      const row = el('p');
+      row.append(el('span', '', label), el('span', 'value', String(value)));
+      section.append(row);
+    }
+    box.append(section);
+  }
+  const reset = Object.assign(el('button', '', 'Borrar historial'), {
+    type: 'button',
+    onclick: () => {
+      if (!confirm('¿Borrar las estadísticas guardadas en este dispositivo?')) return;
+      clearTotals();
+      redraw();
+    },
+  });
+  box.append(el('p', 'hint', 'Cuenta solo las sesiones en las que estuvo este dispositivo.'), reset);
+  return box;
+}
+
 function contest({ colorOf, challenge, act }) {
   const box = el('div', 'podium contest');
   const running = challenge && !challenge.done;
   box.append(el('p', 'hint', `30 minutos: cada Pokémon atrapado vale ${CAPTURE_POINTS} puntos y cada nivel subido, 1.`));
-  if (running) box.append(el('p', 'time', `⏱ ${clock(challenge.left)}`));
-  else if (challenge) box.append(el('h3', '', winnerText(challenge).title));
+  if (running) box.append(tagged('p', 'time', 'timer', clock(challenge.left)));
+  else if (challenge) box.append(tagged('h3', '', 'trophy', winnerText(challenge).title));
   if (challenge) {
     const section = el('section');
     challenge.scores.forEach((p) => {
@@ -136,7 +264,7 @@ function contest({ colorOf, challenge, act }) {
 }
 
 // data: { names, teams, colorOf, faceOf, money, challenge, act }.
-// view: 'card' | 'contest' | 'podium' | 'hall'.
+// view: 'card' | 'contest' | 'podium' | 'hall' | 'graves' | 'totals'.
 export function openClub(data, view = 'card', seat = 0) {
   document.getElementById('club').dataset.shown = view;
   const dialog = document.getElementById('club');
@@ -149,6 +277,8 @@ export function openClub(data, view = 'card', seat = 0) {
   if (view === 'contest') body.replaceChildren(contest(data));
   else if (view === 'podium') body.replaceChildren(podium(data));
   else if (view === 'hall') body.replaceChildren(hall());
+  else if (view === 'graves') body.replaceChildren(graveyard(data, () => openClub(data, 'graves', seat)));
+  else if (view === 'totals') body.replaceChildren(history(data, () => openClub(data, 'totals', seat)));
   else {
     const chips = el('div', 'row');
     data.names.forEach((name, i) => {

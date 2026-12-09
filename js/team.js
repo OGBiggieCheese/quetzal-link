@@ -138,12 +138,72 @@ function findNameTable(rom) {
   return table;
 }
 
+// Dónde está: el mapa cargado dice su zona, y la ROM tiene una tabla de nombres
+// (8 bytes por zona; el primer campo lleva a los nombres, el español en segundo).
+const SECTION = 0x38cb0 + 0x14; // zona del mapa actual, en la RAM externa
+const PLACES = 0x1235cd0;       // tabla en la ROM
+const PLACE_COUNT = 213;
+const ACCENTS = { 0x02: 'Á', 0x06: 'É', 0x0e: 'Ó', 0x12: 'Ú', 0x14: 'Ñ', 0x17: 'á', 0x23: 'ó', 0x27: 'ú', 0x29: 'ñ', 0x5a: 'Í', 0x6f: 'í' };
+const SMALL = ['de', 'del', 'la', 'las', 'los', 'y'];
+
+function placeName(rom, section) {
+  if (section >= PLACE_COUNT) return '';
+  const view = new DataView(rom.buffer, rom.byteOffset, rom.byteLength);
+  const pointer = (at) => {
+    const value = view.getUint32(at, true) - 0x08000000;
+    return value > 0 && value < rom.length - 32 ? value : -1;
+  };
+  const names = pointer(PLACES + section * 8);
+  const text = names < 0 ? -1 : pointer(names + 4);
+  if (text < 0) return '';
+  let out = '';
+  for (const c of rom.subarray(text, text + 28)) {
+    if (c === 0xff) break;
+    out += ACCENTS[c] || decode([c, 0xff]) || ' ';
+  }
+  // Vienen en mayúsculas: se pasan a «Ciudad Verde».
+  return out.toLocaleLowerCase('es').split(' ').filter(Boolean)
+    .map((word, i) => (i && SMALL.includes(word) ? word : word[0].toLocaleUpperCase('es') + word.slice(1))).join(' ');
+}
+
+// Tipos de cada especie: se localiza la tabla por los datos de Bulbasaur.
+const SPECIES_SIZE = 36;
+const BULBASAUR = [45, 49, 49, 45, 65, 65, 12, 3]; // base, y planta y veneno
+const TYPE_LAST = 18;
+
+function findTypeTable(rom) {
+  for (let at = rom.indexOf(BULBASAUR[0]); at >= 0; at = rom.indexOf(BULBASAUR[0], at + 1)) {
+    if (BULBASAUR.every((value, i) => rom[at + i] === value)) return at - SPECIES_SIZE;
+  }
+  return -1;
+}
+
+// El rival en combate. La lista está donde, fuera de combate, van los salvajes
+// del mapa. Se toma el primero ya herido o, si no, el primero en pie.
+function readFoe(rom, types, wram, species) {
+  const view = new DataView(wram.buffer, wram.byteOffset + WILD_DATA, 6 * MON_SIZE);
+  let first = null;
+  for (let i = 0; i < 6; i++) {
+    const base = i * MON_SIZE;
+    const id = view.getUint16(base + 40, true);
+    const hp = view.getUint16(base + 35, true) & 0x3fff;
+    const max = view.getUint16(base + 90, true);
+    if (!id || id > 2000 || !hp || !max || hp > max) continue;
+    const type = types < 0 ? -1 : rom[types + id * SPECIES_SIZE + 6];
+    const foe = { name: species(id) || 'un Pokémon', type: type <= TYPE_LAST ? type : -1 };
+    if (hp < max) return foe;
+    first ||= foe;
+  }
+  return first;
+}
+
 export function createTeamReader(rom) {
   const title = String.fromCharCode(...rom.subarray(0xa0, 0xab));
   if (title !== 'PKM QUETZAL') return null;
   const table = findNameTable(rom);
   if (table < 0) return null;
   const species = (id) => decode(rom.subarray(table + id * NAME_SIZE, table + (id + 1) * NAME_SIZE));
+  const types = findTypeTable(rom);
 
   return function read(wram, iwram) {
     const count = wram[PARTY_COUNT];
@@ -163,6 +223,6 @@ export function createTeamReader(rom) {
       team.push({ id: view.getUint32(base, true), dex: id, name: nick || kind, species: kind, level, hp, max });
     }
     const battle = (iwram[IN_BATTLE] & 2) !== 0;
-    return { team, battle, caught: wram[BATTLE_OUTCOME] === CAUGHT, trainer: readTrainer(wram, iwram), rare: battle ? [] : findRare(wram, iwram, species) };
+    return { team, battle, foe: battle ? readFoe(rom, types, wram, species) : null, place: placeName(rom, wram[SECTION]),caught: wram[BATTLE_OUTCOME] === CAUGHT, trainer: readTrainer(wram, iwram), rare: battle ? [] : findRare(wram, iwram, species) };
   };
 }

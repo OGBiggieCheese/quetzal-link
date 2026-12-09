@@ -13,11 +13,14 @@ import { sameBytes, isBlank, fingerprint, saveNumber } from './store.js';
 import * as net from './net.js';
 import { createTeamReader } from './team.js';
 import { createChallenge } from './challenge.js';
+import { BETS, spinSlots, spinRoulette, rouletteChoice, newRacers, RACE_BETS_MS, RACE_RUN_MS, RACE_PAYS } from './casino.js';
 import { findSlot, checkTrade, swapMons, checkGift, giftMon, checkMoney, addMoney, MONEY_AMOUNTS } from './trade.js';
 
 const PREFIX = 'quetzal-link-2-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MAX_SEATS = 4;
+const MAX_VIEWERS = 4;       // espectadores: miran sin juego ni partida
+const VIEW_EVERY = 2;        // fotogramas entre imágenes para ellos (modo A)
 const MAX_SAVE = 200000;
 const MAX_ROM = 32 * 1024 * 1024;
 const ROM_CHUNK = 16 * 1024;  // pequeño: en redes lentas se nota que sigue llegando
@@ -76,7 +79,7 @@ const send = (conn, message) => {
 
 // Base común: estado visible de la sala y guardado de la partida propia.
 class Room {
-  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings, session, askJoin, trade, traded, paid, challenge }
+  // ui: { lobby, start, frame, image, audio, cable, chat, ask, status, stats, save, friendSave, teams, rom, sending, pings, session, askJoin, trade, traded, paid, challenge, casino }
   constructor({ ui, name, save }) {
     this.ui = ui;
     this.name = cleanName(name);
@@ -143,7 +146,7 @@ class Room {
     }
     if (cable) this.engine.setCable(cable);
     if (trade) (trade.gift ? giftMon : swapMons)(this.engine, trade.a, trade.b);
-    if (money) addMoney(this.engine, money.seat, MONEY_AMOUNTS[money.index] || 0);
+    if (money) addMoney(this.engine, money.seat, money.delta);
     const before = performance.now();
     this.engine.runFrame(keys);
     const took = performance.now() - before;
@@ -196,7 +199,6 @@ export class HostRoom extends Room {
     this.last = 0;
     this.history = new Array(HISTORY);
     this.encoders = [];
-    this.audioChunks = [[], [], [], []];
     this.sequence = 0;
     this.thumbFrame = 0;
     this.pendingAsk = null;
@@ -206,6 +208,8 @@ export class HostRoom extends Room {
     this.floor = 0;             // antes de este fotograma no se puede reanudar con historial
     this.waiting = null;        // quien pide entrar con la partida empezada
     this.building = false;
+    this.viewers = [];
+    this.viewFrame = 0;
   }
 
   async open() {
@@ -228,7 +232,7 @@ export class HostRoom extends Room {
       let link = null;
       conn.on('open', () => {
         link = net.openLink(conn, (bytes) => this.onPacket(conn, bytes));
-        const guest = this.find(conn);
+        const guest = this.find(conn) || this.viewers.find((v) => v.conn === conn);
         if (guest) guest.link = link;
       });
       conn.on('data', (message) => this.onMessage(conn, message, link));
@@ -301,6 +305,7 @@ export class HostRoom extends Room {
 
   broadcast(message) {
     for (const g of this.guests) if (!g.gone) send(g.conn, message);
+    for (const v of this.viewers) send(v.conn, message);
   }
 
   publishLobby() {
@@ -333,7 +338,8 @@ export class HostRoom extends Room {
   onMessage(conn, message, link) {
     if (!message || typeof message !== 'object') return;
     if (message.t === 'join') {
-      this.onJoin(conn, message, link);
+      if (message.spectator) this.onSpectate(conn, message, link);
+      else this.onJoin(conn, message, link);
       return;
     }
     if (message.t === 'bin') {
@@ -346,6 +352,14 @@ export class HostRoom extends Room {
       if (message.t === 'ping') send(conn, { t: 'pong', at: message.at });
     }
     if (this.waiting?.conn === conn && message.t === 'ping') send(conn, { t: 'pong', at: message.at });
+    // Un espectador solo puede mirar y escribir en el chat.
+    const viewer = this.viewers.find((v) => v.conn === conn);
+    if (viewer) {
+      if (message.t === 'ping') send(conn, { t: 'pong', at: message.at });
+      else if (message.t === 'view') viewer.view = Math.max(0, Math.min(this.names.length - 1, message.seat | 0));
+      else if (message.t === 'chat') this.say(viewer.name, message.text);
+      return;
+    }
     const guest = this.find(conn);
     if (!guest) return;
     guest.seenAt = performance.now();
@@ -384,15 +398,43 @@ export class HostRoom extends Room {
       case 'trade':
         this.onTrade(guest.seat, message);
         break;
-      case 'money':
-        this.onMoney(guest.seat, message.index);
-        break;
       case 'challenge':
         this.challenge(message.action);
+        break;
+      case 'bet':
+        this.onBet(guest.seat, message.request);
         break;
       default:
         break;
     }
+  }
+
+  // Mirar sin jugar: recibe imagen y sonido, como en el modo vídeo.
+  onSpectate(conn, message, link) {
+    if (message.v !== PROTOCOL) {
+      this.reject(conn, oldPage(message.v, PROTOCOL));
+      return;
+    }
+    const again = this.viewers.find((v) => v.token === message.token);
+    this.viewers = this.viewers.filter((v) => v !== again);
+    if (again && again.conn !== conn) again.conn.close();
+    if (this.viewers.length >= MAX_VIEWERS) {
+      this.reject(conn, 'Ya hay demasiada gente mirando');
+      return;
+    }
+    const viewer = { conn, link, token: message.token, name: cleanName(message.name), view: 0, chunks: [] };
+    this.viewers.push(viewer);
+    if (!this.started) {
+      this.publishLobby();
+      return;
+    }
+    send(conn, this.viewerStart());
+    this.teamsSent = '';
+    if (!again) this.say('Sala', `${viewer.name} está mirando la partida`);
+  }
+
+  viewerStart() {
+    return { t: 'start', v: PROTOCOL, mode: 'video', seat: -1, names: this.names, groups: this.groups };
   }
 
   // Solo antes de empezar y si el anfitrión lo permitió: va directo, sin servidores.
@@ -630,6 +672,7 @@ export class HostRoom extends Room {
     present.forEach((g) => Object.assign(g, { ready: this.mode === 'video', ack: this.frames, keyId: 0, saveSent: null, seenAt: performance.now() }));
     if (this.mode === 'video') present.forEach((g) => send(g.conn, this.startMessage(g)));
     else await this.sendState(present, photo, this.frames);
+    for (const v of this.viewers) send(v.conn, this.viewerStart());
     this.ui.start({ seat: 0, names: this.names, mode: this.mode, groups: this.groups, host: true });
     this.building = false;
     this.say('Sala', plugged
@@ -656,6 +699,7 @@ export class HostRoom extends Room {
   }
 
   onLeave(conn) {
+    this.viewers = this.viewers.filter((v) => v.conn !== conn);
     this.sent(conn);
     if (this.waiting?.conn === conn) this.waiting = null;
     const guest = this.find(conn);
@@ -703,6 +747,7 @@ export class HostRoom extends Room {
     for (const g of this.guests) if (g.save && !isBlank(g.save)) this.ui.friendSave(g.name, g.save);
     this.started = true;
     for (const g of this.guests) send(g.conn, this.startMessage(g));
+    for (const v of this.viewers) send(v.conn, this.viewerStart());
     this.ui.start({ seat: 0, names: this.names, mode: this.mode, groups: this.groups, host: true });
     this.ui.status('Esperando a que carguen los demás…');
     this.loadTimer = setTimeout(() => {
@@ -764,7 +809,7 @@ export class HostRoom extends Room {
     if (ran) {
       this.ui.frame(this.engine);
       if (this.mode === 'inputs') this.sendFrames();
-      else this.sendVideo();
+      if (this.mode === 'video' || (this.viewers.length && this.frames - this.viewFrame >= VIEW_EVERY)) this.sendVideo();
     }
     if (now - this.savedAt > SAVE_EVERY_MS) {
       this.savedAt = now;
@@ -801,7 +846,7 @@ export class HostRoom extends Room {
     for (let i = 1; i < this.engine.count; i++) if (this.queues[i].length) this.keys[i] = this.queues[i].shift();
     const joining = this.rejoining.splice(0);
     const trade = this.takeTrade();
-    const money = trade ? null : this.takeMoney();
+    const money = this.takeMoney();
     const record = net.makeRecord(this.keys, this.speedIndex, this.cableChange, joining.length > 0, trade, money);
     this.cableChange = null;
     this.step(net.readRecord(record, this.engine.count));
@@ -812,8 +857,8 @@ export class HostRoom extends Room {
         .catch(() => joining.forEach((g) => this.reject(g.conn, 'No se pudo enviar la partida')));
     }
     this.ui.audio(this.engine.audio(0), this.playRate(0, this.tempo), 2);
-    if (this.mode === 'video') this.sendAudio();
-    else if (this.frames % HASH_EVERY === 0) this.broadcast({ t: 'hash', n: this.frames, h: this.engine.hash() });
+    if (this.mode === 'video' || this.viewers.length) this.sendAudio();
+    if (this.mode === 'inputs' && this.frames % HASH_EVERY === 0) this.broadcast({ t: 'hash', n: this.frames, h: this.engine.hash() });
   }
 
   // Cada paquete repite lo que el invitado aún no ha confirmado.
@@ -832,26 +877,34 @@ export class HostRoom extends Room {
     }
   }
 
+  // Quién recibe imagen y sonido: en modo B los invitados; siempre, quien mira.
+  watchers() {
+    const guests = this.mode === 'video' ? this.guests.filter((g) => !g.gone) : [];
+    return [...guests, ...this.viewers];
+  }
+
   sendAudio() {
-    for (const g of this.guests) {
-      if (g.gone) continue;
-      const chunks = this.audioChunks[g.seat];
-      chunks.push(this.engine.audio(g.seat));
+    for (const g of this.watchers()) {
+      const seat = g.seat ?? g.view;
+      const chunks = (g.chunks ||= []);
+      chunks.push(this.engine.audio(seat));
       if (chunks.length < 2) continue;
       const pcm = new Int16Array(chunks.reduce((total, c) => total + c.length, 0));
       chunks.reduce((offset, c) => { pcm.set(c, offset); return offset + c.length; }, 0);
       chunks.length = 0;
-      net.sendPacket(g.link, net.packAudio(++this.sequence, this.playRate(g.seat, this.tempo), pcm));
+      net.sendPacket(g.link, net.packAudio(++this.sequence, this.playRate(seat, this.tempo), pcm));
     }
   }
 
   // La pantalla que cada invitado mira va tan rápido como dé la codificación
   // (hasta 60 fps); las miniaturas, a unos 7.
   sendVideo() {
-    const thumbs = this.frames - this.thumbFrame >= THUMB_EVERY;
+    this.viewFrame = this.frames;
+    const watchers = this.watchers();
+    const thumbs = this.frames - this.thumbFrame >= THUMB_EVERY * (this.mode === 'video' ? 1 : 2);
     if (thumbs) this.thumbFrame = this.frames;
     for (let seat = 0; seat < this.engine.count; seat++) {
-      const targets = this.guests.filter((g) => !g.gone && (thumbs || g.view === seat));
+      const targets = watchers.filter((g) => thumbs || g.view === seat);
       if (!targets.length) continue;
       const seq = ++this.sequence;
       this.encoders[seat].encode(this.engine.video(seat), (image) => {
@@ -951,51 +1004,146 @@ export class HostRoom extends Room {
     }
   }
 
-  money(index) {
-    this.onMoney(0, index);
-  }
-
   // Reto del grupo: cualquiera lo empieza o lo termina; el anfitrión lleva la cuenta.
   challenge(action) {
     if (!this.started || !this.teamsSent) return;
-    if (action === 'start' && !this.running) {
-      this.running = createChallenge(this.names, JSON.parse(this.teamsSent));
+    if (action === 'start' && !this.contest) {
+      this.contest = createChallenge(this.names, JSON.parse(this.teamsSent));
       this.say('Sala', 'Empieza el reto: 30 minutos. Atrapar vale 3 puntos y cada nivel, 1.');
       this.tickChallenge();
-    } else if (action === 'stop' && this.running) {
+    } else if (action === 'stop' && this.contest) {
       this.tickChallenge(true);
     }
   }
 
   tickChallenge(stop = false) {
-    if (!this.running) return;
-    this.running.update(JSON.parse(this.teamsSent));
-    const state = stop ? this.running.state(Date.now(), true) : this.running.state();
-    if (state.done) this.running = null;
+    if (!this.contest) return;
+    this.contest.update(JSON.parse(this.teamsSent));
+    const state = stop ? this.contest.state(Date.now(), true) : this.contest.state();
+    if (state.done) this.contest = null;
     this.broadcast({ t: 'challenge', state });
     this.ui.challenge(state);
   }
 
-  // Cada uno solo puede pedir dinero para sí mismo; queda anotado en el chat.
-  onMoney(seat, index) {
-    if (!this.started || !MONEY_AMOUNTS[index] || this.moneyReady) return;
-    this.moneyReady = { seat, index };
+  // Dar dinero: solo el anfitrión (los invitados no tienen cómo pedirlo).
+  // to es un asiento o 'all'.
+  money(to, index) {
+    const amount = MONEY_AMOUNTS[index];
+    const seats = to === 'all' ? this.names.map((_, seat) => seat) : [to];
+    if (!this.started || !amount || !seats.every((seat) => this.names[seat])) return;
+    if ((this.moneyQueue?.length || 0) > 12) return;
+    for (const seat of seats) {
+      if (checkMoney(this.engine, seat, '')) this.say('Sala', `A ${this.names[seat]} le llegará cuando vuelva al mapa.`);
+      this.pay(seat, amount, to === 'all' ? 'all' : 'one');
+    }
+  }
+
+  // Los cambios de dinero hacen cola: uno por fotograma, y cada uno espera a que
+  // su dueño esté caminando (así ningún premio se pierde).
+  pay(seat, delta, gift = '') {
+    (this.moneyQueue ||= []).push({ seat, delta, gift });
   }
 
   takeMoney() {
-    const request = this.moneyReady;
-    if (!request) return null;
-    this.moneyReady = null;
-    const reason = checkMoney(this.engine, request.seat, this.names[request.seat]);
-    if (reason) {
-      this.say('Sala', `No se dio el dinero: ${reason}.`);
-      return null;
+    const at = this.moneyQueue?.findIndex((m) => !checkMoney(this.engine, m.seat, ''));
+    if (at === undefined || at < 0) return null;
+    const [change] = this.moneyQueue.splice(at, 1);
+    if (change.gift) {
+      const target = change.seat === 0 ? 'se dio' : `le dio a ${this.names[change.seat]}`;
+      this.say('Sala', `:crown: ${this.names[0]} ${target} ₽ ${change.delta.toLocaleString('es')}`);
+      const paid = { t: 'paid', seat: change.seat, amount: change.delta, all: change.gift === 'all' };
+      this.broadcast(paid);
+      this.ui.paid(paid);
     }
-    this.say('Sala', `${this.names[request.seat]} se dio ₽ ${MONEY_AMOUNTS[request.index].toLocaleString('es')}`);
-    const paid = { t: 'paid', seat: request.seat, amount: MONEY_AMOUNTS[request.index] };
-    this.broadcast(paid);
-    this.ui.paid(paid);
-    return request;
+    return change;
+  }
+
+  // ---- Casino: el anfitrión comprueba el saldo, sortea y paga ----
+
+  funds(seat) {
+    const now = this.readTeam?.(this.engine.wram(seat), this.engine.iwram(seat))?.trainer?.money;
+    const pending = (this.moneyQueue || []).filter((m) => m.seat === seat && m.delta < 0).reduce((t, m) => t + m.delta, 0);
+    return now === undefined ? undefined : now + pending;
+  }
+
+  tellCasino(seat, news) {
+    if (seat === 0) this.ui.casino(news);
+    else send(this.guests[seat - 1]?.conn, { t: 'casino', news });
+  }
+
+  casino(request) {
+    this.onBet(0, request);
+  }
+
+  onBet(seat, { game, bet, choice, lane } = {}) {
+    if (!this.started) return;
+    const fail = (error) => this.tellCasino(seat, { error });
+    // Abrir una carrera no cuesta nada.
+    if (game === 'race' && lane === undefined) {
+      if (!this.race) this.openRace();
+      return;
+    }
+    if (!BETS.includes(bet)) return;
+    const busy = (this.busyUntil ||= [])[seat] > Date.now();
+    if (busy) return;
+    const reason = checkMoney(this.engine, seat, this.names[seat]);
+    if (reason) { fail(reason); return; }
+    const funds = this.funds(seat);
+    if (funds === undefined || funds < bet) { fail('No te alcanza el dinero'); return; }
+    if (game === 'race') {
+      const race = this.race;
+      if (!race || race.phase !== 'bets' || !race.racers[lane] || race.bets.some((b) => b.seat === seat)) return;
+      race.bets.push({ seat, lane, bet });
+      this.pay(seat, -bet);
+      this.publishRace();
+      return;
+    }
+    let result;
+    if (game === 'slots') result = spinSlots();
+    else if (game === 'roulette' && rouletteChoice(choice)) result = spinRoulette(choice);
+    else return;
+    this.busyUntil[seat] = Date.now() + 2500;
+    const net = Math.round(bet * result.pays) - bet;
+    if (net) this.pay(seat, net);
+    this.tellCasino(seat, { game, bet, ...result });
+    if (result.pays >= 12) setTimeout(() => this.say('Casino', `:casino: ¡${this.names[seat]} ganó ₽ ${net.toLocaleString('es')}!`), 2800);
+  }
+
+  publishRace() {
+    const race = this.race;
+    const news = { game: 'race', race: { phase: race.phase, racers: race.racers, bets: race.bets, winner: race.winner, left: Math.max(0, race.until - Date.now()) } };
+    this.broadcast({ t: 'casino', news });
+    this.ui.casino(news);
+  }
+
+  openRace() {
+    this.race = { phase: 'bets', racers: newRacers(), bets: [], until: Date.now() + RACE_BETS_MS };
+    this.say('Casino', ':flag: Se abrió una carrera: tienen 15 segundos para apostar en Casino → Carrera.');
+    this.publishRace();
+    setTimeout(() => this.runRace(), RACE_BETS_MS);
+  }
+
+  runRace() {
+    const race = this.race;
+    if (this.closed || !race) return;
+    if (!race.bets.length) {
+      race.phase = 'done';
+      race.winner = -1;
+      this.publishRace();
+      this.race = null;
+      return;
+    }
+    race.phase = 'run';
+    race.winner = Math.floor(Math.random() * race.racers.length);
+    this.publishRace();
+    setTimeout(() => {
+      race.phase = 'done';
+      for (const b of race.bets) if (b.lane === race.winner) this.pay(b.seat, b.bet * RACE_PAYS);
+      const winners = race.bets.filter((b) => b.lane === race.winner).map((b) => this.names[b.seat]);
+      this.say('Casino', winners.length ? `:flag: Ganan la carrera: ${winners.join(', ')}` : ':flag: Nadie acertó la carrera');
+      this.publishRace();
+      this.race = null;
+    }, RACE_RUN_MS);
   }
 
   // Intercambio desde la web. A ofrece un Pokémon (offer), B elige el suyo
@@ -1088,6 +1236,7 @@ export class GuestRoom extends Room {
     this.ping = null;
     // Identifica a esta página al volver a la sala.
     this.token = randomCode() + randomCode();
+    this.spectator = Boolean(options.spectator);
     this.heardAt = 0;
     this.resetStream();
   }
@@ -1168,7 +1317,8 @@ export class GuestRoom extends Room {
       v: PROTOCOL,
       name: this.name,
       romHash: this.romHash,
-      save: this.mySave ? this.mySave.slice().buffer : null,
+      save: this.mySave && !this.spectator ? this.mySave.slice().buffer : null,
+      spectator: this.spectator,
       token: this.token,
       have: this.engine?.count && !this.broken ? this.received : null,
       romGot: this.incoming ? { hash: this.incoming.hash, got: this.incoming.got } : null,
@@ -1318,6 +1468,9 @@ export class GuestRoom extends Room {
       case 'paid':
         this.ui.paid(message);
         break;
+      case 'casino':
+        this.ui.casino(message.news);
+        break;
       case 'challenge':
         this.ui.challenge(message.state);
         break;
@@ -1416,7 +1569,7 @@ export class GuestRoom extends Room {
       this.changes.push(keys);
       if (this.changes.length > 8) this.changes.shift();
     }
-    if (changed || now - this.keysSentAt >= 16) {
+    if (!this.spectator && (changed || now - this.keysSentAt >= 16)) {
       this.keysSentAt = now;
       net.sendPacket(this.channel, net.packKeys(this.received, this.keyId, this.changes));
     }
@@ -1548,12 +1701,12 @@ export class GuestRoom extends Room {
     send(this.conn, { t: 'link', ...request });
   }
 
-  money(index) {
-    send(this.conn, { t: 'money', index });
-  }
-
   challenge(action) {
     send(this.conn, { t: 'challenge', action });
+  }
+
+  casino(request) {
+    send(this.conn, { t: 'bet', request });
   }
 
   trade(request) {

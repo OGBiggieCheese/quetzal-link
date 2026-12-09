@@ -112,7 +112,7 @@ export function addMoney(engine, seat, amount) {
   const key = memory.getUint32(block2 + MONEY_KEY, true);
   const now = (memory.getUint32(block1 + MONEY, true) ^ key) >>> 0;
   if (now > MONEY_TOP) return; // no es dinero: mejor no tocar
-  memory.setUint32(block1 + MONEY, (Math.min(now + amount, MONEY_TOP) ^ key) >>> 0, true);
+  memory.setUint32(block1 + MONEY, (Math.max(0, Math.min(now + amount, MONEY_TOP)) ^ key) >>> 0, true);
 }
 
 // ---- Pokédex y evolución, con las funciones del propio juego ----

@@ -1,14 +1,22 @@
 // Interfaz: une las pantallas de la página con la sala.
+import { icon } from './icons.js';
 import { WIDTH, HEIGHT } from './engine.js';
 import { AudioOut } from './media.js';
 import { celebrate } from './sparkle.js';
 import { tradeFx } from './swapfx.js';
 import { guide } from './arrow.js';
-import { openClub, addFame } from './club.js';
-import { coinRain, koCard, winnerCard } from './effects.js';
+import { openClub, addFame, addGrave } from './club.js';
+import { createClips } from './clips.js';
+import { drawCard, drawPhoto } from './summary.js';
+import { addTotals } from './stats.js';
+import { createCinema } from './cinema.js';
+import { coinRain, winnerCard, moneyNotice } from './effects.js';
+import { faintCard, wipeCard, typeName } from './faint.js';
+import { MONEY_AMOUNTS } from './trade.js';
 import { clock, winnerText } from './challenge.js';
+import { openCasino, casinoNews, showBalance, resetCasino } from './casino.js';
 import { createTeamReader } from './team.js';
-import { initInput, PAD_BUTTONS, configurePad, listenPad, savePad } from './input.js';
+import { initInput, PAD_BUTTONS, configurePad, listenPad, savePad, readDpad, dpadSends, setDpadEmotes } from './input.js';
 import { HostRoom, GuestRoom } from './room.js';
 import * as store from './store.js';
 import { createFaces } from './faces.js';
@@ -179,6 +187,8 @@ function watch(seat) {
   watching = seat;
   screens.forEach((s, i) => { s.figure.hidden = i === seat; });
   drawTeams();
+  // Si su miniatura no se estaba dibujando, tendría una imagen vieja.
+  if (room?.engine && screens[seat]) paintScreen(room.engine, seat);
   paintMain();
   room?.watch(seat);
 }
@@ -190,20 +200,31 @@ function paintMain() {
   if (screen) mainContext.drawImage(screen.canvas, 0, 0);
 }
 
-$('main-screen').onclick = () => watch(mySeat);
+$('main-screen').onclick = () => { if (mySeat >= 0) watch(mySeat); };
+
+function paintScreen(engine, seat) {
+  const screen = screens[seat];
+  screen.image.data.set(engine.video(seat));
+  screen.ctx.putImageData(screen.image, 0, 0);
+}
+
+// Falso con el cajón cerrado (móvil en horizontal) y en el modo cine.
+function thumbsVisible() {
+  const box = $('thumbs');
+  return box.getClientRects().length > 0 && getComputedStyle(box).visibility !== 'hidden';
+}
 
 // Se dibuja al ritmo de la pantalla, no del emulador: sin cortes ni trabajo
-// de más. Las miniaturas se refrescan uno de cada cuatro fotogramas.
+// de más. Las miniaturas se refrescan uno de cada cuatro fotogramas, y solo
+// si se ven.
 function paint() {
   requestAnimationFrame(paint);
   if (!source) return;
   const engine = source;
   source = null;
-  const thumbs = paints++ % 4 === 0;
+  const thumbs = paints++ % 4 === 0 && thumbsVisible();
   screens.forEach((s, seat) => {
-    if (seat !== watching && !thumbs) return;
-    s.image.data.set(engine.video(seat));
-    s.ctx.putImageData(s.image, 0, 0);
+    if (seat === watching || thumbs) paintScreen(engine, seat);
   });
   paintMain();
 }
@@ -242,7 +263,7 @@ swipe($('side'));
 $('edge').addEventListener('pointerdown', (e) => e.currentTarget.setPointerCapture(e.pointerId));
 $('edge').onclick = (e) => { if (!e.detail) openDrawer(!drawerOpen()); }; // teclado
 document.addEventListener('pointerdown', (e) => {
-  if (drawerOpen() && !e.target.closest('#side, #edge, #menu, #battle, #sparkle, #club, #contest, #game header')) openDrawer(false);
+  if (drawerOpen() && !e.target.closest('#side, #edge, #menu, #battle, #sparkle, .win, #contest, #game header')) openDrawer(false);
 });
 $('menu').onclick = () => openDrawer(!drawerOpen());
 
@@ -275,11 +296,12 @@ function drawLobbyPings() {
 
 function drawCaptions() {
   screens.forEach((s, seat) => {
-    const label = teams[seat]?.battle ? `⚔ ${s.label} · en combate` : s.label;
+    const doing = teams[seat]?.battle ? 'en combate' : teams[seat]?.place;
+    const label = doing ? `${s.label} · ${doing}` : s.label;
     const ping = pingText(seat);
     const name = Object.assign(document.createElement('span'), { textContent: label });
     name.style.color = colorOf(seat);
-    s.caption.replaceChildren(name);
+    s.caption.replaceChildren(...(teams[seat]?.battle ? [icon('sword'), ' '] : []), name);
     if (!ping) return;
     s.caption.append(' · ', Object.assign(document.createElement('span'), { textContent: ping, className: `ping-${pingLevel(pings[seat])}` }));
   });
@@ -295,7 +317,7 @@ function drawTrainer() {
   if (!card) return;
   const name = Object.assign(document.createElement('b'), { textContent: names[watching] });
   name.style.color = colorOf(watching);
-  $('trainer').replaceChildren(name, ` · 🏅 ${card.badges}/8 · ${money(card.money)} · ${card.hours} h ${card.minutes} min`);
+  $('trainer').replaceChildren(name, ' · ', icon('medal'), ` ${card.badges}/8 · ${money(card.money)} · ${card.hours} h ${card.minutes} min`);
 }
 
 // ---- Resumen de la sesión ----
@@ -314,25 +336,47 @@ function startTally(code) {
 }
 
 // Compara cada lectura de equipos con lo que se vio antes.
+let countedAt = 0; // para sumar el tiempo jugado entre lecturas
+
 function countSession(next) {
   if (!tally) return;
+  const now = Date.now();
+  // Solo llegan lecturas cuando algo cambia; el reloj del juego cambia cada minuto.
+  const ms = countedAt ? Math.min(now - countedAt, 90000) : 0;
+  countedAt = now;
+  const added = {};
   next.forEach((entry, seat) => {
     if (!entry || !names[seat]) return;
     const player = tally.players[names[seat]] ||= { battles: 0, faints: 0, mons: {}, battle: false, badges: null, gained: 0 };
-    if (entry.battle && !player.battle) player.battles++;
+    const more = added[names[seat]] = { ms, battles: 0, captures: 0, levels: 0, faints: 0, medals: 0, rares: 0 };
+    if (entry.battle && !player.battle) { player.battles++; more.battles++; }
     player.battle = entry.battle;
+    // Atrapado: la marca de captura aparece y dura hasta el siguiente combate.
+    player.captures ??= 0;
+    if (entry.caught && player.caught === false) { player.captures++; more.captures++; }
+    player.caught = !!entry.caught;
+    player.rares ||= {};
+    for (const rare of entry.rare || []) {
+      if (!player.rares[rare.key]) more.rares++;
+      player.rares[rare.key] = 1;
+    }
+    player.team = entry.team.map(({ dex, level, hp }) => ({ dex, level, hp }));
     for (const mon of entry.team) {
       const seen = player.mons[mon.id] ||= { first: mon.level, top: mon.level, hp: mon.hp };
+      more.levels += Math.max(0, mon.level - seen.top);
       seen.top = Math.max(seen.top, mon.level);
-      if (seen.hp > 0 && mon.hp === 0) player.faints++;
+      if (seen.hp > 0 && mon.hp === 0) { player.faints++; more.faints++; }
       seen.hp = mon.hp;
     }
     if (entry.trainer) {
       player.badges ??= entry.trainer.badges;
-      player.gained = Math.max(player.gained, entry.trainer.badges - player.badges);
+      const gained = Math.max(player.gained, entry.trainer.badges - player.badges);
+      more.medals += gained - player.gained;
+      player.gained = gained;
     }
   });
   sessionStorage.setItem(`summary:${tally.code}`, JSON.stringify(tally));
+  addTotals(added);
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -343,10 +387,16 @@ function summaryLines() {
     const parts = [
       plural(p.battles, 'combate', 'combates'),
       plural(levels, 'nivel subido', 'niveles subidos'),
+      plural(p.captures || 0, 'atrapado', 'atrapados'),
       plural(p.faints, 'debilitado', 'debilitados'),
     ];
     if (p.gained) parts.push(plural(p.gained, 'medalla nueva', 'medallas nuevas'));
-    return { name, text: parts.join(' · '), levels };
+    const rares = Object.keys(p.rares || {}).length;
+    if (rares) parts.push(plural(rares, 'shiny visto', 'shinys vistos'));
+    return {
+      name, text: parts.join(' · '), levels, rares,
+      captures: p.captures || 0, battles: p.battles, faints: p.faints, medals: p.gained, team: p.team || [],
+    };
   }).sort((a, b) => b.levels - a.levels);
 }
 
@@ -359,14 +409,7 @@ function showSummary(done) {
   }
   const minutes = Math.max(1, Math.round((Date.now() - tally.since) / 60000));
   const time = minutes < 60 ? plural(minutes, 'minuto', 'minutos') : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-  $('summary-time').textContent = `Jugaron ${time}.`;
-  $('summary-list').replaceChildren(...lines.map(({ name, text }) => {
-    const item = document.createElement('li');
-    const who = Object.assign(document.createElement('b'), { textContent: name });
-    if (names.includes(name)) who.style.color = colorOf(names.indexOf(name));
-    item.append(who, Object.assign(document.createElement('span'), { textContent: text }));
-    return item;
-  }));
+  showCard(time, lines);
   const plain = [`Quetzal Link: jugamos ${time}`, ...lines.map((l) => `${l.name}: ${l.text}`)].join('\n');
   $('summary-copy').onclick = () => copyText($('summary-copy'), plain, 'Copiado', 'Copia el resumen');
   $('summary-close').onclick = () => $('summary').close();
@@ -375,6 +418,48 @@ function showSummary(done) {
     done();
   };
   $('summary').showModal();
+}
+
+// La tarjeta en imagen; mientras se dibuja (o si falla) queda el texto de copiar.
+async function showCard(time, lines) {
+  const share = $('summary-share');
+  share.hidden = true;
+  $('summary-card').replaceChildren();
+  const canvas = await drawCard({
+    time,
+    date: new Date().toLocaleDateString('es', { day: 'numeric', month: 'long' }),
+    players: lines.map((line) => ({
+      ...line,
+      color: names.includes(line.name) ? colorOf(names.indexOf(line.name)) : '#fff',
+      team: line.team.map((mon) => ({ image: faceOf(mon, { full: true }), level: mon.level, fainted: !mon.hp })),
+    })),
+  });
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', lines.map((l) => `${l.name}: ${l.text}`).join('. '));
+  $('summary-card').replaceChildren(canvas);
+  offerImage(canvas, share, 'sesion');
+}
+
+// Deja el botón listo para compartir (en el móvil) o descargar la imagen.
+function offerImage(canvas, share, kind) {
+  share.hidden = true;
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const name = `quetzal-${kind}-${new Date().toISOString().slice(0, 10)}.png`;
+    const file = new File([blob], name, { type: 'image/png' });
+    const phone = matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] });
+    share.textContent = phone ? 'Compartir imagen' : 'Guardar imagen';
+    share.hidden = false;
+    share.onclick = () => {
+      if (phone) {
+        navigator.share({ files: [file] }).catch(() => {});
+        return;
+      }
+      const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    };
+  }, 'image/png');
 }
 
 // La cara sale de la ROM de este dispositivo. Sin ROM, la tarjeta va sin ella.
@@ -428,7 +513,7 @@ function showChallenge(state) {
   pill.hidden = !state || state.done;
   if (!pill.hidden) {
     const first = state.scores[0];
-    pill.textContent = `🏁 ${clock(state.left)} · ${first.points ? `${first.name} ${first.points} pts` : 'sin puntos'}`;
+    pill.replaceChildren(icon('flag'), ` ${clock(state.left)} · ${first.points ? `${first.name} ${first.points} pts` : 'sin puntos'}`);
   }
   if (started) audio.jingle('join');
   if (ended) {
@@ -438,23 +523,46 @@ function showChallenge(state) {
   }
   if ($('club').open && $('club').dataset.shown === 'contest') openClub(clubData(), 'contest');
 }
-$('contest').onclick = () => openClub(clubData(), 'contest');
-$('club-open').onclick = () => openClub(clubData(), 'card', watching);
-$('trainer').onclick = () => openClub(clubData(), 'card', watching);
+$('contest').onclick = () => { closeWindows(); openClub(clubData(), 'contest'); };
+$('club-open').onclick = () => toggleWindow('club', () => openClub(clubData(), 'card', watching));
+$('trainer').onclick = () => { closeWindows(); openClub(clubData(), 'card', watching); };
+
+// ---- Modo cine ----
+
+const cinema = createCinema({ teams: () => teams, count: () => names.length, watching: () => watching, watch });
+$('cinema-open').onclick = $('cinema-tool').onclick = () => { closeWindows(); cinema.start(); };
 
 function showTeams(next) {
   keepBuddy(next[mySeat]?.team?.[0]);
-  // K.O.: tenía alguno en pie y ahora no le queda ninguno.
+  // Caídas: estaba en pie en la lectura anterior y ahora no. Va al cementerio y
+  // se anima con el tipo del rival (el de antes, si el combate ya terminó).
+  next.forEach((entry, seat) => {
+    for (const mon of entry?.team || []) {
+      if (mon.hp || !teams[seat]?.team?.some((m) => m.id === mon.id && m.hp)) continue;
+      const image = faceOf(mon, { full: true });
+      addGrave({ key: `${names[seat]}:${mon.id}`, who: names[seat], name: mon.name, level: mon.level, place: entry.place, image });
+      const foe = entry.foe || teams[seat]?.foe;
+      const type = foe ? typeName(foe.type) : '';
+      faintCard($('main-screen'), {
+        image,
+        type: foe?.type,
+        title: `${mon.name} cayó`,
+        detail: [seat !== mySeat && names[seat], `Nv ${mon.level}`, foe && `ante ${foe.name}${type ? ` (${type})` : ''}`].filter(Boolean).join(' · '),
+      }, seat === mySeat || seat === watching);
+    }
+  });
+  // Derrota: tenía alguno en pie y ahora no le queda ninguno.
   next.forEach((entry, seat) => {
     if (!teams[seat]?.team?.some((m) => m.hp) || !entry?.team?.length || entry.team.some((m) => m.hp)) return;
-    koCard($('main-screen'), seat === mySeat ? 'Te quedaste sin Pokémon' : `${names[seat]} se quedó sin Pokémon`, entry.team.map((m) => faceOf(m, { full: true })));
+    wipeCard($('main-screen'), seat === mySeat ? 'Te quedaste sin Pokémon' : `${names[seat]} se quedó sin Pokémon`, entry.team.map((m) => faceOf(m, { full: true })));
     audio.jingle('ko');
   });
   next.forEach((entry, seat) => {
     const before = teams[seat]?.trainer?.badges;
     if (before === undefined || entry?.trainer?.badges !== before + 1) return;
     audio.jingle('badge');
-    notice(`🏅 ¡${names[seat]} ganó una medalla!`);
+    notice(`¡${names[seat]} ganó una medalla!`);
+    takePhoto(next, seat);
   });
   next.forEach((entry, seat) => {
     if (seat !== mySeat && entry?.battle && !teams[seat]?.battle) alertBattle(seat);
@@ -463,7 +571,41 @@ function showTeams(next) {
   teams = next;
   countSession(next);
   drawTeams();
+  showBalance();
 }
+
+// ---- Foto al ganar una medalla ----
+
+// Se dibuja en el momento, con los equipos tal como están, y se ofrece sin
+// interrumpir el juego: el aviso espera un minuto.
+async function takePhoto(entries, winner) {
+  const players = names
+    .map((name, seat) => ({
+      name,
+      color: colorOf(seat),
+      winner: seat === winner,
+      badges: entries[seat]?.trainer?.badges,
+      team: (entries[seat]?.team || []).map((mon) => ({ image: faceOf(mon, { full: true }), level: mon.level, fainted: !mon.hp })),
+    }))
+    .filter((player) => player.team.length)
+    .sort((a, b) => b.winner - a.winner);
+  const title = `¡${names[winner]} ganó su medalla ${entries[winner].trainer.badges}!`;
+  const canvas = await drawPhoto({ title, date: new Date().toLocaleDateString('es', { day: 'numeric', month: 'long' }), players });
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', title);
+  const toast = $('photo-toast');
+  toast.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { toast.hidden = true; }, 60000);
+  toast.onclick = () => {
+    toast.hidden = true;
+    $('photo-card').replaceChildren(canvas);
+    offerImage(canvas, $('photo-share'), 'medalla');
+    $('photo').showModal();
+    document.activeElement?.blur(); // que Enter no pulse un botón sin querer
+  };
+}
+$('photo-close').onclick = () => $('photo').close();
 
 // Cada shiny o radiante se avisa una vez. Si desaparece un momento (un combate,
 // cambiar de pantalla) y vuelve antes de dos minutos, no se repite.
@@ -520,7 +662,7 @@ function alertBattle(seat) {
     toast.timer = setTimeout(() => { if (teams[seat]?.battle) alertBattle(seat); }, 500);
     return;
   }
-  toast.textContent = `⚔ ${names[seat]} en combate · ver`;
+  toast.replaceChildren(icon('sword'), ` ${names[seat]} en combate · ver`);
   toast.hidden = false;
   toast.onclick = () => { watch(seat); toast.hidden = true; };
   toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
@@ -575,8 +717,9 @@ function fly(from, text) {
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyT' || $('game').hidden || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
   e.preventDefault();
+  closeWindows();
   $('panel').hidden = false;
-  $('toggle-panel').textContent = 'Cable y chat';
+  $('toggle-panel').classList.remove('unread');
   $('chat-input').focus();
 });
 $('chat-input').addEventListener('keydown', (e) => { if (e.key === 'Escape') e.target.blur(); });
@@ -584,11 +727,21 @@ $('chat-input').addEventListener('keydown', (e) => { if (e.key === 'Escape') e.t
 // ---- Reacciones rápidas ----
 
 // Viajan como un mensaje de chat de un solo símbolo.
-const REACTIONS = ['😂', '🔥', '😱', '👏', '💀', '❤️'];
+const EMOJIS = ['😂', '🔥', '😱', '👏', '💀', '❤️', '🤣', '😅', '😎', '🥳', '😍', '🥰', '😘', '😜', '🤔', '🙄',
+  '😴', '😭', '😢', '😡', '🤬', '🤯', '🥶', '🤡', '👀', '👍', '👎', '🙏', '💪', '🤝', '👋', '🤙', '💩', '👻',
+  '🎉', '✨', '⭐', '💯', '💰', '🍀', '⚔️', '🏆'];
+// La barra de cada persona se guarda en su dispositivo.
+const FAVORITES_KEY = 'reaction-favorites';
+const MAX_FAVORITES = 6;
+let favorites = EMOJIS.slice(0, MAX_FAVORITES);
+try {
+  const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY));
+  if (Array.isArray(saved)) favorites = saved.filter((v) => typeof v === 'string').slice(0, MAX_FAVORITES);
+} catch (_) { /* lista dañada: quedan los de siempre */ }
 let reactedAt = 0;
 
-// Un emoji de la barra o un emote solo se ve en grande.
-const isReaction = (text) => REACTIONS.includes(text) || isEmote(text);
+// Un emoji de la lista o un emote solo se ve en grande.
+const isReaction = (text) => EMOJIS.includes(text) || isEmote(text);
 
 const emoteGrid = Object.assign(document.createElement('div'), { id: 'emotes', hidden: true });
 
@@ -605,36 +758,112 @@ function react(symbol) {
   room.chat(symbol);
 }
 
-function reactionButton(content, title, onClick) {
+function reactionButton(content, title, onClick, onHold) {
   const button = Object.assign(document.createElement('button'), { type: 'button', title });
   button.append(content);
-  button.onclick = () => { button.blur(); onClick(); };
+  let timer = 0;
+  let held = false;
+  button.onclick = () => {
+    button.blur();
+    if (held) held = false;
+    else onClick();
+  };
+  if (!onHold) return button;
+  // Mantener pulsado o clic derecho. En Android llegan los dos: cuenta una vez.
+  const hold = () => {
+    clearTimeout(timer);
+    if (held) return;
+    held = true;
+    onHold();
+  };
+  const release = () => clearTimeout(timer);
+  let right = false;
+  button.onpointerdown = (e) => {
+    held = false;
+    right = e.button === 2;
+    if (e.button === 0) timer = setTimeout(hold, 500);
+  };
+  button.onpointerup = release;
+  button.onpointerleave = release;
+  button.onpointercancel = release;
+  button.oncontextmenu = (e) => {
+    e.preventDefault();
+    if (right) onHold(); // con ratón no sigue ningún clic
+    else hold();
+  };
   return button;
 }
+
+const symbolContent = (symbol) => {
+  if (!isEmote(symbol)) return symbol;
+  const image = emoteImage(symbol, '1x');
+  image.draggable = false;
+  return image;
+};
+
+const favoriteBar = Object.assign(document.createElement('span'), { id: 'favorites' });
+const hint = Object.assign(document.createElement('p'), { className: 'emote-hint' });
+const HINT = 'Mantén pulsado (o clic derecho) para añadir o quitar de tu barra.';
+
+function drawFavorites() {
+  favoriteBar.replaceChildren(...favorites.map((symbol, i) => reactionButton(
+    symbolContent(symbol), `${symbol} · tecla ${i + 1}`, () => react(symbol), () => toggleFavorite(symbol),
+  )));
+}
+
+function toggleFavorite(symbol) {
+  const had = favorites.includes(symbol);
+  if (!had && favorites.length >= MAX_FAVORITES) {
+    hint.textContent = 'Tu barra está llena: mantén pulsado uno de arriba para quitarlo.';
+  } else {
+    favorites = had ? favorites.filter((v) => v !== symbol) : [...favorites, symbol];
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites));
+    } catch (_) { /* sin sitio: dura lo que la página */ }
+    drawFavorites();
+    hint.textContent = had ? 'Quitado de tu barra.' : 'Añadido a tu barra.';
+  }
+  navigator.vibrate?.(20);
+  if (emoteGrid.hidden) status(hint.textContent);
+  if (emoteGrid.hidden) setTimeout(() => status(''), 2000);
+}
+
+const gridButton = (symbol) => reactionButton(symbolContent(symbol), symbol, () => react(symbol), () => toggleFavorite(symbol));
 
 // Las imágenes se piden al abrir la cuadrícula, no antes.
 async function showEmotes() {
   emoteGrid.hidden = false;
-  emoteGrid.textContent = 'Cargando emotes…';
+  hint.textContent = HINT;
+  const loading = Object.assign(document.createElement('p'), { className: 'emote-hint', textContent: 'Cargando emotes…' });
+  emoteGrid.replaceChildren(hint, ...EMOJIS.map(gridButton), loading);
   try {
     await loadEmotes();
   } catch (_) {
-    emoteGrid.textContent = 'No se pudieron cargar los emotes de 7TV.';
+    loading.textContent = 'No se pudieron cargar los emotes de 7TV.';
     return;
   }
-  emoteGrid.replaceChildren(...emoteNames().map((name) => reactionButton(emoteImage(name, '1x'), name, () => react(name))));
+  drawFavorites();
+  emoteGrid.replaceChildren(hint, ...EMOJIS.map(gridButton), ...emoteNames().map(gridButton));
 }
 
-const moreEmotes = reactionButton('Emotes', 'Emotes de 7TV', () => {
+function saveClipButton() {
+  const button = Object.assign(document.createElement('button'), { type: 'button', id: 'save-clip', title: 'Guardar lo último que pasó' });
+  button.append(icon('film'), ' Clip');
+  return button;
+}
+
+const moreEmotes = reactionButton('Emotes', 'Más emojis y emotes', () => {
   if (emoteGrid.hidden) showEmotes();
   else emoteGrid.hidden = true;
 });
 moreEmotes.id = 'more-emotes';
 $('reactions').replaceChildren(
-  ...REACTIONS.map((symbol, i) => reactionButton(symbol, `Tecla ${i + 1}`, () => react(symbol))),
+  favoriteBar,
   moreEmotes,
+  saveClipButton(),
   emoteGrid,
 );
+drawFavorites();
 $('react').onclick = () => {
   if ($('reactions').classList.toggle('open')) showEmotes();
   else closeReactions();
@@ -644,8 +873,31 @@ document.addEventListener('pointerdown', (e) => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('game').hidden || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-  if (/^(Digit|Numpad)[1-6]$/.test(e.code)) react(REACTIONS[Number(e.code.slice(-1)) - 1]);
+  if (/^(Digit|Numpad)[1-6]$/.test(e.code)) react(favorites[Number(e.code.slice(-1)) - 1]);
 });
+
+// Cruceta del mando: arriba, derecha, abajo e izquierda son las reacciones 1 a 4.
+// El navegador no avisa de las pulsaciones: hay que mirar el mando cada poco.
+let dpadHeld = 0;
+setInterval(() => {
+  const now = readDpad();
+  const fresh = now & ~dpadHeld;
+  dpadHeld = now;
+  if (fresh && !$('game').hidden) react(favorites[Math.log2(fresh & -fresh)]);
+}, 50);
+
+function showDpad() {
+  $('pad-emotes').textContent = `Cruceta: ${dpadSends() ? 'emotes' : 'moverse'}`;
+}
+$('pad-emotes').onclick = () => {
+  setDpadEmotes(!dpadSends());
+  showDpad();
+  $('pad-emotes').blur();
+  notice(dpadSends()
+    ? `Cruceta: ${['↑', '→', '↓', '←'].map((arrow, i) => (favorites[i] ? `${arrow} ${favorites[i]}` : '')).join('  ')}. Muévete con la palanca.`
+    : 'La cruceta vuelve a mover al personaje');
+};
+showDpad();
 
 // ---- Intercambio desde la web ----
 
@@ -664,6 +916,7 @@ function drawTradeButtons() {
 // Una sola ventana para los tres pasos. Sin `pick` ni `yes`, solo se puede cancelar.
 function tradeWindow({ text, pick, yes, yesText = 'Intercambiar', no }) {
   const box = $('trade');
+  if (!box.open) closeWindows();
   $('trade-text').textContent = text;
   $('trade-list').replaceChildren(...(pick ? teams[mySeat].team : []).map((mon) => {
     const button = Object.assign(document.createElement('button'), { type: 'button' });
@@ -689,7 +942,6 @@ function notice(text) {
 
 function offerTrade(seat) {
   if (!teams[mySeat]?.team) { notice('Todavía no se puede leer tu equipo'); return; }
-  $('panel').hidden = true;
   tradeWindow({
     text: `¿Qué Pokémon le das a ${names[seat]}?`,
     pick: (mine) => {
@@ -704,7 +956,6 @@ function offerGift(seat) {
   if (!teams[mySeat]?.team) { notice('Todavía no se puede leer tu equipo'); return; }
   if (teams[mySeat].team.length < 2) { notice('No puedes donar tu único Pokémon'); return; }
   if (teams[seat]?.team?.length >= 6) { notice(`${names[seat]} tiene el equipo lleno: que deje un hueco`); return; }
-  $('panel').hidden = true;
   tradeWindow({
     text: `¿Qué Pokémon le donas a ${names[seat]}?`,
     pick: (mine) => tradeWindow({
@@ -751,19 +1002,53 @@ function onTrade({ step, from, id, give, gift }) {
   }
 }
 
-// ---- Dinero ----
+// ---- Dinero: solo el anfitrión ----
 
-for (const button of document.querySelectorAll('[data-money]')) {
-  button.onclick = () => {
-    room?.money(Number(button.dataset.money));
-    button.blur(); // que Enter siga siendo del juego
+let admin = false;
+let moneyTo = 0;       // asiento, o 'all'
+let moneyIndex = 0;
+
+function drawMoney() {
+  $('money-section').hidden = !admin;
+  if (!admin) return;
+  if (moneyTo !== 'all' && !names[moneyTo]) moneyTo = 0;
+  const chip = (text, pressed, onclick, color) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text });
+    b.setAttribute('aria-pressed', pressed);
+    if (color) b.style.color = color;
+    b.onclick = () => { onclick(); drawMoney(); };
+    return b;
   };
+  const people = names.map((name, seat) => chip(seat === mySeat ? 'Yo' : name, moneyTo === seat, () => { moneyTo = seat; }, colorOf(seat)));
+  if (names.length > 1) people.push(chip('Todos', moneyTo === 'all', () => { moneyTo = 'all'; }));
+  $('money-to').replaceChildren(...people);
+  $('money-amount').replaceChildren(...MONEY_AMOUNTS.map((amount, i) => chip(money(amount), moneyIndex === i, () => { moneyIndex = i; })));
+  const who = moneyTo === 'all' ? 'a todos' : moneyTo === mySeat ? 'a mí' : `a ${names[moneyTo]}`;
+  $('money-give').textContent = `Dar ${money(MONEY_AMOUNTS[moneyIndex])} ${who}`;
 }
+
+$('money-give').onclick = () => {
+  room?.money(moneyTo, moneyIndex);
+  $('money-give').blur(); // que Enter siga siendo del juego
+};
+
+// ---- Casino ----
+
+const casinoData = {
+  face: (dex) => faceOf({ dex }, { full: true }),
+  balance: () => teams[mySeat]?.trainer?.money,
+  send: (request) => room?.casino(request),
+  sound: (kind) => audio.jingle(kind),
+  names: () => names,
+  mySeat: () => mySeat,
+};
+$('casino-open').onclick = () => toggleWindow('casino', () => openCasino(casinoData));
 
 // ---- Cable ----
 
 function drawCable(groups) {
   drawTradeButtons();
+  drawMoney();
   if (names.length < 2) {
     $('cable-state').textContent = 'Juegas solo: no hay cable.';
     $('cable-buttons').replaceChildren();
@@ -821,15 +1106,20 @@ const ui = {
   start({ seat, names: list, groups, host }) {
     if (names.length && list.length > names.length) audio.jingle('join');
     mySeat = seat;
+    document.body.classList.toggle('spectator', seat < 0);
+    const before = watching;
+    admin = host;
     names = list;
     show('game');
-    loadEmotes().catch(() => {}); // para ver como imagen los que manden los demás
+    loadEmotes().then(drawFavorites).catch(() => {}); // para ver como imagen los que manden los demás
     teams = [];
     showChallenge(null);
+    resetCasino();
+    $('casino').close();
     $('trade').close();
     startTally(room.code);
     buildScreens(list.length);
-    watch(seat);
+    watch(seat >= 0 ? seat : Math.min(before, list.length - 1));
     drawCable(groups);
     $('speed').hidden = !host;
     $('speed').value = '1';
@@ -847,10 +1137,20 @@ const ui = {
   teams: showTeams,
   trade: onTrade,
   challenge: showChallenge,
-  paid({ seat, amount }) {
-    if (seat !== mySeat) return;
-    coinRain($('main-screen'), amount);
-    audio.jingle('coins');
+  casino(news) {
+    // Quien no tiene el casino abierto se entera de las carreras por el chat.
+    casinoNews(news);
+  },
+  // Lo da el anfitrión y se entera toda la sala, cada uno sobre su juego.
+  paid({ seat, amount, all }) {
+    const giver = names[0];
+    if (seat === mySeat) {
+      coinRain($('main-screen'), amount, all ? `${giver} dio dinero a todos` : mySeat === 0 ? 'Te diste dinero' : `${giver} te dio dinero`);
+      audio.jingle('coins');
+    } else if (!all) {
+      moneyNotice($('main-screen'), `${giver} ${seat === 0 ? 'se dio' : 'le dio'} ${money(amount)}${seat === 0 ? '' : ` a ${names[seat]}`}`);
+      audio.jingle('join');
+    }
   },
   traded({ a, b, gift }) {
     const side = ({ who, mon }) => ({ who, name: mon?.name, image: mon ? faceOf(mon, { full: true }) : null });
@@ -870,7 +1170,7 @@ const ui = {
     item.append(author, ...withEmotes(text));
     $('chat-log').append(item);
     $('chat-log').scrollTop = $('chat-log').scrollHeight;
-    if ($('panel').hidden && !isReaction(text)) $('toggle-panel').textContent = 'Cable y chat •';
+    if ($('panel').hidden && !isReaction(text)) $('toggle-panel').classList.add('unread');
   },
   session(photo) {
     writing = writing.then(() => store.putFile('session', photo)).catch(() => {});
@@ -921,7 +1221,7 @@ const ui = {
 $('share-rom').checked = localStorage.getItem('share-rom') === '1';
 $('share-rom').addEventListener('change', (e) => localStorage.setItem('share-rom', e.target.checked ? '1' : '0'));
 
-async function enter(create, previous) {
+async function enter(create, previous, spectator = false) {
   audio.unlock();
   store.askFolder().catch(() => {}); // aprovecha este clic para el permiso
   const name = $('name').value.trim();
@@ -931,24 +1231,24 @@ async function enter(create, previous) {
   if (create && !rom) { status('Elige primero tu ROM'); return; }
   if (!create && code.length !== 6) { status('El código tiene 6 caracteres'); return; }
   localStorage.setItem('name', name);
-  $('create').disabled = $('join').disabled = $('reopen').disabled = true;
+  $('create').disabled = $('join').disabled = $('watch-only').disabled = $('reopen').disabled = true;
   status('Conectando…');
   try {
-    const save = (await store.getFile('save'))?.bytes || null;
+    const save = spectator ? null : (await store.getFile('save'))?.bytes || null;
     // Crear otra sala o unirse a una descarta la foto de la partida anterior.
-    if (!previous?.session) await dropSession();
-    const options = { ui, name, save, mode, session: previous?.session, code, reopen: previous?.code, rom: rom?.bytes, romHash: rom?.hash || null, romName: rom?.name, shareRom: $('share-rom').checked };
+    if (!previous?.session && !spectator) await dropSession();
+    const options = { ui, spectator, name, save, mode, session: previous?.session, code, reopen: previous?.code, rom: rom?.bytes, romHash: rom?.hash || null, romName: rom?.name, shareRom: $('share-rom').checked };
     room = create ? new HostRoom(options) : new GuestRoom(options);
     status('');
     await room.open();
     // El código queda en la dirección: al recargar se vuelve a entrar solo.
-    if (!create) history.replaceState(null, '', `?sala=${room.code}`);
+    if (!create) history.replaceState(null, '', `?sala=${room.code}${spectator ? '&mirar=1' : ''}`);
   } catch (err) {
     room?.close();
     room = null;
     status(err.message || 'No se pudo conectar');
   }
-  $('create').disabled = $('join').disabled = $('reopen').disabled = false;
+  $('create').disabled = $('join').disabled = $('watch-only').disabled = $('reopen').disabled = false;
 }
 
 // La última sala creada aquí se puede reabrir con el mismo código durante un día.
@@ -988,7 +1288,7 @@ async function shareRoom() {
   }
   window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url.href}`)}`, '_blank', 'noopener');
 }
-$('share-game').onclick = () => { openDrawer(false); shareRoom(); };
+$('share-game').onclick = () => { closeWindows(); shareRoom(); };
 
 async function refreshFriends() {
   const friends = await store.friendSaves();
@@ -1006,6 +1306,7 @@ refreshFriends().catch(() => {});
 
 $('create').onclick = () => enter(true);
 $('join').onclick = () => enter(false);
+$('watch-only').onclick = () => enter(false, null, true);
 $('start').onclick = async () => {
   audio.unlock();
   $('start').disabled = true;
@@ -1034,10 +1335,30 @@ $('copy').onclick = () => {
   url.search = `?sala=${room.code}`;
   copyText($('copy'), url.href, 'Enlace copiado', 'Copia este enlace');
 };
+// ---- Ventanas: una abierta a la vez ----
+
+// El mando tiene su propio cierre, y el resumen espera una respuesta.
+function closeWindows() {
+  for (const win of document.querySelectorAll('dialog.win:not(#pad)')) if (win.open) win.close();
+  $('panel').hidden = true;
+}
+
+// El botón de la barra abre su ventana, o la cierra si ya estaba.
+function toggleWindow(id, open) {
+  const shown = id === 'panel' ? !$('panel').hidden : $(id).open;
+  openDrawer(false); // en móvil, que el menú no tape la ventana
+  closeWindows();
+  if (shown) return;
+  open();
+  document.activeElement?.blur(); // las teclas siguen siendo del juego
+}
+
+for (const close of document.querySelectorAll('[data-close]')) close.onclick = () => close.closest('dialog').close();
+$('exchange-open').onclick = () => toggleWindow('exchange', () => $('exchange').show());
+$('settings-open').onclick = () => toggleWindow('settings', () => $('settings').show());
 $('toggle-panel').onclick = () => {
-  openDrawer(false); // en móvil, que el menú no tape el panel
-  $('panel').hidden = !$('panel').hidden;
-  $('toggle-panel').textContent = 'Cable y chat';
+  toggleWindow('panel', () => { $('panel').hidden = false; });
+  $('toggle-panel').classList.remove('unread');
 };
 $('mute').onclick = () => {
   audio.unlock();
@@ -1091,6 +1412,59 @@ $('shot').onclick = () => {
   }, 'image/png');
 };
 
+// ---- Clips ----
+
+// Grabar gasta batería: en el móvil está apagado en cada visita hasta que se
+// toca el botón. En el PC se recuerda lo elegido.
+const clips = createClips($('main-canvas'), audio);
+const handheld = matchMedia('(pointer: coarse)').matches;
+let clipsOn = !handheld && localStorage.getItem('clips') !== '0';
+
+function setClips(on) {
+  clipsOn = on;
+  if (!handheld) localStorage.setItem('clips', on ? '1' : '0');
+  $('clips-toggle').textContent = on ? 'Clips: sí' : 'Clips: no';
+  if (!on) clips.stop();
+}
+
+async function saveClip() {
+  if (!clips.running) {
+    setClips(true);
+    clips.start();
+    notice('Clips activados. Cuando pase algo, vuelve a tocar para guardarlo.');
+    return;
+  }
+  const clip = await clips.save();
+  if (!clip) return;
+  const name = `quetzal-clip-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${clip.extension}`;
+  const file = new File([clip.blob], name, { type: clip.blob.type.split(';')[0] });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (err) {
+      if (err.name === 'AbortError') return; // cerró el menú a propósito
+    }
+  }
+  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(clip.blob), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  notice(`Clip de ${clip.seconds} s guardado en tus descargas`);
+}
+
+if (clips.supported) {
+  setClips(clipsOn);
+  $('clips-toggle').onclick = () => setClips(!clipsOn);
+  $('save-clip').onclick = $('clip-touch').onclick = (e) => { e.currentTarget.blur(); saveClip(); };
+  // Graba mientras se está en el juego.
+  setInterval(() => {
+    if ($('game').hidden) clips.stop();
+    else if (clipsOn) clips.start();
+  }, 1000);
+} else {
+  for (const id of ['clips-toggle', 'clip-touch', 'save-clip']) $(id).hidden = true;
+}
+
 $('fullscreen').onclick = () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen?.();
@@ -1118,7 +1492,8 @@ function quickChat(open) {
   $('quick-chat').hidden = !open;
   if (!open) return $('quick-input').blur();
   openDrawer(false);
-  $('panel').hidden = $('controls-panel').hidden = true;
+  closeWindows();
+  $('controls-panel').hidden = true;
   $('reactions').classList.remove('open');
   $('quick-input').focus();
 }
@@ -1177,6 +1552,7 @@ function nextPadStep() {
 }
 
 $('pad-setup').onclick = () => {
+  closeWindows();
   closePad();
   configurePad(true);
   padSetup = { step: 0, id: null, map: {} };
@@ -1227,7 +1603,7 @@ $('ctrl-reset').onclick = () => storeControls(CONTROL_DEFAULTS);
 $('ctrl-done').onclick = () => { $('controls-panel').hidden = true; };
 $('adjust').onclick = () => {
   openDrawer(false);
-  $('panel').hidden = true;
+  closeWindows();
   $('controls-panel').hidden = !$('controls-panel').hidden;
 };
 applyControls(savedControls());
@@ -1264,13 +1640,14 @@ initInput($('touch'));
 $('save-pc').hidden = location.hostname.endsWith('.github.io');
 $('name').value = localStorage.getItem('name') || '';
 $('code').value = new URLSearchParams(location.search).get('sala') || '';
+const onlyWatching = new URLSearchParams(location.search).has('mirar');
 navigator.storage?.persist?.(); // que el navegador no borre las partidas
 // Con el enlace de invitación se entra directo; si falta el nombre, basta Enter.
 function followLink() {
   const code = $('code').value.toUpperCase();
   if (!/^[A-Z0-9]{6}$/.test(code) || code === lastRoom()?.code) return;
   if ($('name').value.trim()) {
-    enter(false);
+    enter(false, null, onlyWatching);
     return;
   }
   status('Escribe tu nombre y pulsa Enter para entrar');
@@ -1278,7 +1655,7 @@ function followLink() {
 }
 for (const id of ['name', 'code']) {
   $(id).addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && $('code').value.trim().length === 6) enter(false);
+    if (e.key === 'Enter' && $('code').value.trim().length === 6) enter(false, null, onlyWatching);
   });
 }
 

@@ -44,6 +44,14 @@ export class AudioOut {
     if (this.ctx.state === 'suspended') this.ctx.resume();
   }
 
+  // El sonido del juego como pista, para los clips (sin contar el volumen).
+  tap() {
+    if (!this.ctx) return null;
+    this.recorded ||= this.ctx.createMediaStreamDestination();
+    this.node.connect(this.recorded);
+    return this.recorded.stream;
+  }
+
   // Al cuadrado: la barra se nota pareja al oído.
   setVolume(volume) {
     this.volume = volume;

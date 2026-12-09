@@ -1,5 +1,7 @@
 // Emotes de un conjunto público de 7TV. No se copian al proyecto: la lista y las
 // imágenes se piden a sus servidores. Si fallan, queda el nombre escrito.
+import { icon, isIcon } from './icons.js';
+
 const SET = '63ceff42dedb49b243844225';
 const RECENT = 'emotes-recent';
 
@@ -56,7 +58,12 @@ export function emoteImage(name, size = '2x') {
   return img;
 }
 
-// El texto de un mensaje, con los nombres de emotes cambiados por su imagen.
+// El texto de un mensaje, con los nombres de emotes cambiados por su imagen y
+// las palabras :nombre: por su icono.
 export function withEmotes(text) {
-  return String(text).split(/(\s+)/).map((word) => (emotes.has(word) ? emoteImage(word) : word));
+  return String(text).split(/(\s+)/).map((word) => {
+    const name = /^:([a-z]+):$/.exec(word)?.[1];
+    if (name && isIcon(name)) return icon(name);
+    return emotes.has(word) ? emoteImage(word) : word;
+  });
 }

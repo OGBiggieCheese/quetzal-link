@@ -99,14 +99,48 @@ function isPressed(gp, bind) {
   return now >= 0 && [7, 0, 1].includes((now - bind.hat + 8) % 8); // incluye las diagonales
 }
 
+// ---- Cruceta para emotes ----
+// Se juega con la palanca, así que la cruceta reacciona; se puede apagar.
+
+const DPAD = ['up', 'right', 'down', 'left']; // en este orden, las reacciones 1 a 4
+let dpadEmotes = localStorage.getItem('dpad-emotes') !== '0';
+
+export const dpadSends = () => dpadEmotes;
+
+export function setDpadEmotes(on) {
+  dpadEmotes = on;
+  localStorage.setItem('dpad-emotes', on ? '1' : '0');
+}
+
+// La asignación de esa dirección, o null. La palanca (ejes 0 y 1) sigue moviendo.
+function dpadBind(map, name) {
+  if (!map) return { button: 12 + ['up', 'down', 'left', 'right'].indexOf(name) };
+  const bind = map[name];
+  return !bind || (bind.hat === undefined && bind.axis <= 1) ? null : bind;
+}
+
+// Direcciones de la cruceta pulsadas ahora, un bit por cada una de DPAD.
+export function readDpad() {
+  let mask = 0;
+  for (const gp of dpadEmotes && !configuring ? connected() : []) {
+    const map = mapOf(gp.id);
+    DPAD.forEach((name, i) => {
+      const bind = dpadBind(map, name);
+      if (bind && isPressed(gp, bind)) mask |= 1 << i;
+    });
+  }
+  return mask;
+}
+
 export function readKeys() {
   let pad = 0;
   for (const gp of configuring ? [] : connected()) {
     const map = mapOf(gp.id);
+    const skip = (name) => dpadEmotes && DPAD.includes(name) && dpadBind(map, name);
     if (map) {
-      for (const [name, bind] of Object.entries(map)) if (isPressed(gp, bind)) pad |= BITS[name];
+      for (const [name, bind] of Object.entries(map)) if (!skip(name) && isPressed(gp, bind)) pad |= BITS[name];
     } else {
-      for (const [index, name] of Object.entries(PAD)) if (gp.buttons[index]?.pressed) pad |= BITS[name];
+      for (const [index, name] of Object.entries(PAD)) if (!skip(name) && gp.buttons[index]?.pressed) pad |= BITS[name];
     }
     if (gp.axes[0] < -0.5) pad |= BITS.left;
     if (gp.axes[0] > 0.5) pad |= BITS.right;
