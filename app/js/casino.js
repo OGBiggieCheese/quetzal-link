@@ -52,6 +52,8 @@ const button = (text, onclick, pressed) => {
   if (pressed !== undefined) b.setAttribute('aria-pressed', pressed);
   return b;
 };
+// La acción principal de cada juego, a lo ancho.
+const go = (text, onclick) => Object.assign(button(text, onclick), { className: 'go' });
 const money = (v) => `₽ ${v.toLocaleString('es')}`;
 const short = (v) => (v >= 1000000 ? `${v / 1000000} M` : `${v / 1000} mil`);
 
@@ -87,10 +89,10 @@ function draw() {
     t.setAttribute('aria-pressed', t.dataset.game === tab);
     t.onclick = () => { if (!spinning) { tab = t.dataset.game; message = ''; draw(); } };
   }
-  const chips = el('div', 'row');
+  const chips = el('div', 'chips');
   chips.append(...BETS.map((v) => button(short(v), () => { bet = v; draw(); }, v === bet)));
   const stage = el('div', `stage ${tab}`);
-  const controls = el('div', 'row');
+  const controls = el('div', 'play');
   if (tab === 'slots') drawSlots(stage, controls);
   else if (tab === 'roulette') drawRoulette(stage, controls);
   else drawRace(stage, controls);
@@ -108,13 +110,13 @@ function drawSlots(stage, controls) {
     reel.append(picture(SYMBOLS[i]));
     stage.append(reel);
   }
-  controls.append(button('Tirar', () => data.send({ game: 'slots', bet })), el('span', 'hint', '3 iguales ×12 · 2 iguales ×1,5'));
+  controls.append(go('Tirar',() => data.send({ game: 'slots', bet })), el('span', 'hint', '3 iguales ×12 · 2 iguales ×1,5'));
 }
 
 function drawRoulette(stage, controls) {
   stage.append(el('div', 'wheel', '–'));
   const options = [['red', 'Rojo'], ['black', 'Negro'], ['even', 'Par'], ['odd', 'Impar'], ['d1', '1–12'], ['d2', '13–24'], ['d3', '25–36']];
-  const bets = el('div', 'row');
+  const bets = el('div', 'bets');
   bets.append(...options.map(([id, text]) => button(text, () => { choice = id; draw(); }, choice === id)));
   const number = el('select');
   number.setAttribute('aria-label', 'Un número');
@@ -122,13 +124,13 @@ function drawRoulette(stage, controls) {
   number.value = typeof choice === 'number' ? `${choice}` : '';
   number.onchange = () => { choice = number.value === '' ? 'red' : Number(number.value); draw(); };
   bets.append(number);
-  controls.append(bets, button('Girar', () => data.send({ game: 'roulette', bet, choice })), el('span', 'hint', 'Color y par ×2 · docena ×3'));
+  controls.append(bets, go('Girar',() => data.send({ game: 'roulette', bet, choice })), el('span', 'hint', 'Color y par ×2 · docena ×3'));
 }
 
 function drawRace(stage, controls) {
   if (!race || race.phase === 'done') {
     stage.append(el('p', 'hint', race ? 'Carrera terminada.' : 'Apuesta por un corredor: todos tienen 15 segundos para sumarse.'));
-    controls.append(button('Abrir carrera', () => data.send({ game: 'race', bet })));
+    controls.append(go('Abrir carrera',() => data.send({ game: 'race', bet })));
     if (!race) return;
     stage.replaceChildren();
   }

@@ -99,16 +99,16 @@ function blow(canvas, [, color, shape, motion], ms) {
 // Por número de tipo, igual que TYPES.
 const SPECIAL = ['dizzy', 'punch', 'tornado', 'melt', 'sink', 'crush', 'cocoon', 'ghost', 'slice', null,
   'burn', 'splash', 'drain', 'shock', 'float', 'freeze', 'blast', 'claw', 'charm'];
-const NO_PARTICLES = ['splash', 'slice', 'claw'];
+const NO_PARTICLES = ['splash', 'slice', 'claw', 'punch'];
 
 // Dibujos que acompañan a cada muerte: [clase, contenido SVG].
 const svg = (box, body) => `<svg viewBox="${box}" preserveAspectRatio="none">${body}</svg>`;
 const PROPS = {
-  punch: [['fist', svg('0 0 100 100', '<g fill="#ffcf9e" stroke="#7a3b12" stroke-width="4" stroke-linejoin="round"><path d="M20 40q0-12 11-12t11 12q0-14 11-14t11 14q0-12 10-12t10 14v22q0 28-32 28-24 0-32-22-8-14 2-20 6-2 10 6z"/></g>')], ['twinkle', svg('0 0 100 100', '<path fill="#fff" d="M50 0l9 41 41 9-41 9-9 41-9-41-41-9 41-9z"/>')]],
+  punch: [['fist', svg('0 0 100 100', '<g fill="#ff5a3c" stroke="#3d0b00" stroke-width="3.500" stroke-linejoin="round" stroke-linecap="round"><path d="M32 72h40v22H32z" fill="#fff"/><path d="M14 36c0-9 15-9 15 0v-8c0-10 16-10 16 0v-2c0-10 17-10 17 0v4c0-9 17-9 17 1v25c0 12-9 18-18 18H32c-10 0-18-9-18-20z"/><path d="M29 36v16M45 28v22M62 30v20M14 52c10-8 32-6 34 4s-14 12-22 8" fill="none"/></g>')], ['twinkle', svg('0 0 100 100', '<path fill="#fff" d="M50 0l9 41 41 9-41 9-9 41-9-41-41-9 41-9z"/>')]],
   tornado: [['funnel', svg('0 0 100 100', '<g fill="none" stroke="#cfe6ff" stroke-width="3.500" stroke-linecap="round"><path d="M4 12q46 16 92 0M10 28q40 15 80-1M18 44q32 14 64-1M26 60q24 12 48-1M34 75q16 9 32-1M42 89q8 6 16-1"/></g>')]],
   melt: [['puddle', '']],
   sink: [['hole', svg('0 0 100 30', '<ellipse cx="50" cy="15" rx="46" ry="12" fill="#1d1005"/><path d="M4 15l-4-5M20 4l-3-4M96 16l4 5M78 26l5 4M30 27l-6 3M66 4l5-4" stroke="#d9a860" stroke-width="2"/>')]],
-  crush: [['boulder', svg('0 0 100 70', '<path d="M8 66 2 40 18 12 46 2l32 7 20 28-8 29z" fill="#8d7a56" stroke="#3d3220" stroke-width="3" stroke-linejoin="round"/><path d="M30 14l8 18-14 12M62 12l-6 14 18 8 2 18" fill="none" stroke="#3d3220" stroke-width="2.500"/>')], ['dust', '']],
+  crush: [['boulder', svg('0 0 100 70', '<path d="M8 66 2 40 18 12 46 2l32 7 20 28-8 29z" fill="#8d7a56" stroke="#3d3220" stroke-width="3" stroke-linejoin="round"/><path d="M18 12 46 2l32 7 20 28-26-12-30-2-24 14L2 40z" fill="#b9a67c"/><path d="M98 37 90 66H46l28-14z" fill="#6b5b3e"/><path d="M30 14l8 18-14 12M62 12l-6 14 18 8 2 18" fill="none" stroke="#3d3220" stroke-width="2.500"/>')], ['dust', '']],
   cocoon: [['silk', svg('0 0 100 100', '<ellipse cx="50" cy="52" rx="34" ry="46" fill="#f2f2e6" stroke="#bdbda8" stroke-width="2"/><path d="M18 34q34 20 66-4M16 52q36 22 70-2M20 72q30 14 60-6M30 14q20 22 46 12M32 90q14-26 44-24" fill="none" stroke="#c9c9b4" stroke-width="2"/>')]],
   ghost: [['shadow', ''], ['eyes', svg('0 0 100 40', '<g fill="#c9a8ff"><path d="M8 12q18-6 28 18-22 6-28-18zM92 12q-18-6-28 18 22 6 28-18z"/></g>')]],
   drain: [['vines', svg('0 0 100 100', '<g fill="none" stroke="#3fae3f" stroke-width="5" stroke-linecap="round"><path pathLength="1" d="M10 104C0 70 90 82 76 54S20 46 34 24"/><path pathLength="1" d="M90 104C104 72 8 66 24 42s56-6 46-26"/><path pathLength="1" d="M52 104C40 86 70 80 66 66"/></g>')]],

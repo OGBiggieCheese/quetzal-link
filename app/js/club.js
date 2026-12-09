@@ -209,26 +209,23 @@ function history({ colorOf, names }, redraw) {
     return box;
   }
   for (const [who, player] of all) {
-    const section = el('section');
+    const card = el('div', 'record');
+    const color = names.includes(who) ? colorOf(names.indexOf(who)) : '#aaa';
+    card.style.borderColor = color;
+    const head = el('div', 'who');
     const title = el('h3', '', who);
-    if (names.includes(who)) title.style.color = colorOf(names.indexOf(who));
-    section.append(title);
-    const rows = [
-      ['Tiempo jugado', playTime(player.ms || 0)],
-      ['Días', player.days.length],
-      ['Niveles subidos', player.levels || 0],
-      ['Atrapados', player.captures || 0],
-      ['Combates', player.battles || 0],
-      ['Debilitados', player.faints || 0],
-      ['Medallas', player.medals || 0],
-      ['Shinys y radiantes vistos', player.rares || 0],
-    ];
-    for (const [label, value] of rows) {
-      const row = el('p');
-      row.append(el('span', '', label), el('span', 'value', String(value)));
-      section.append(row);
+    title.style.color = color;
+    const days = player.days.length;
+    head.append(title, el('span', '', `${playTime(player.ms || 0)} · ${days} ${days === 1 ? 'día' : 'días'}`));
+    const tiles = el('div', 'tiles');
+    for (const [label, key] of [['niveles', 'levels'], ['atrapados', 'captures'], ['combates', 'battles'], ['bajas', 'faints'], ['medallas', 'medals'], ['shinys', 'rares']]) {
+      const tile = el('div');
+      const value = player[key] || 0;
+      tile.append(el('b', value ? '' : 'zero', String(value)), el('small', '', label));
+      tiles.append(tile);
     }
-    box.append(section);
+    card.append(head, tiles);
+    box.append(card);
   }
   const reset = Object.assign(el('button', '', 'Borrar historial'), {
     type: 'button',
