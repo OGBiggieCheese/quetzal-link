@@ -1,5 +1,6 @@
-// Efectos sobre la pantalla del juego: lluvia de monedas y tarjetas grandes (K.O.
-// y ganador del reto). No reciben toques y se quitan solos.
+// Efectos sobre la pantalla del juego: lluvia de monedas y la tarjeta del
+// ganador del reto. No reciben toques y se quitan solos.
+import { icon } from './icons.js';
 
 const el = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text ?? '' });
 
@@ -28,11 +29,11 @@ function rain(box, count, className, text) {
   }
 }
 
-export function coinRain(anchor, amount) {
+export function coinRain(anchor, amount, label) {
   const box = layer(anchor, 'coins', 3200);
   rain(box, 34, 'coin', '₽');
   const total = el('b', 'total');
-  box.append(total);
+  box.append(el('span', 'from', label), total);
   const start = performance.now();
   const count = (now) => {
     const done = Math.min(1, (now - start) / 1600);
@@ -40,6 +41,13 @@ export function coinRain(anchor, amount) {
     if (done < 1 && box.isConnected) requestAnimationFrame(count);
   };
   count(start);
+}
+
+// Franja arriba del juego cuando el dinero es para otra persona.
+export function moneyNotice(anchor, text) {
+  const notice = el('span', 'notice');
+  notice.append(icon('coin'), ` ${text}`);
+  layer(anchor, 'paid', 4000).append(notice);
 }
 
 function bigCard(anchor, id, ms, title, detail, images) {
@@ -56,12 +64,8 @@ function bigCard(anchor, id, ms, title, detail, images) {
   return box;
 }
 
-// images: las caras del equipo caído.
-export function koCard(anchor, detail, images) {
-  bigCard(anchor, 'ko', 4200, 'K.O.', detail, images);
-}
-
 export function winnerCard(anchor, title, detail) {
   const box = bigCard(anchor, 'winner', 6000, title, detail, []);
+  box.querySelector('b').prepend(icon('trophy'), ' ');
   rain(box, 40, 'confetti');
 }

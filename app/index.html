@@ -19,7 +19,7 @@
   <header class="top"><img src="icons/logo.svg" alt="" width="40" height="34"><h1>QUETZAL</h1></header>
 
   <details class="more">
-    <summary aria-label="Menú">≡</summary>
+    <summary aria-label="Menú"><i data-icon="menu" aria-hidden="true"></i></summary>
     <div class="sheet">
     <h2>Copias de seguridad</h2>
     <div class="row">
@@ -49,7 +49,7 @@
       <p id="install-hint" class="hint"></p>
     </div>
     <p class="hint">Tu juego y tu partida se quedan en este dispositivo.</p>
-    <p class="hint">Versión 5.4 de la página.</p>
+    <p class="hint">Versión 5.5 de la página.</p>
     <button id="update" type="button">Actualizar página</button>
     <p><a href="bench.html">Probar el rendimiento de este dispositivo</a></p>
     </div>
@@ -66,7 +66,7 @@
     <label class="item file">
       <input type="file" id="save-file" accept=".sav,.srm">
       <b>Partida</b><span id="save-info"></span>
-      <button id="save-remove" type="button" aria-label="Quitar la partida" title="Quitar la partida" hidden>✕</button>
+      <button id="save-remove" type="button" aria-label="Quitar la partida" title="Quitar la partida" hidden><i data-icon="close" aria-hidden="true"></i></button>
     </label>
   </div>
 
@@ -77,6 +77,7 @@
       <button id="join" type="button"><b aria-hidden="true">A</b>Entrar</button>
       <button id="create" type="button"><b aria-hidden="true">B</b>Crear sala</button>
     </div>
+    <button id="watch-only" type="button">Solo mirar (sin juego ni partida)</button>
     <button id="reopen" type="button" hidden></button>
     <div class="modes">
       <label><input type="radio" name="mode" value="inputs" checked><span>Todos emulan</span></label>
@@ -109,22 +110,12 @@
   <header>
     <span id="stats"></span>
     <span class="grow"></span>
-    <button id="toggle-panel" type="button">Cable y chat</button>
-    <button id="club-open" type="button">Grupo</button>
-    <button id="mute" type="button">Sonido: sí</button>
-    <input type="range" id="volume" min="0" max="100" step="5" aria-label="Volumen" title="Volumen">
-    <button id="alert-sounds" type="button">Avisos: con sonido</button>
-    <button id="shot" type="button">Captura</button>
-    <button id="adjust" type="button">Controles</button>
-    <button id="pad-setup" type="button">Mando</button>
-    <button id="share-game" type="button">Compartir sala</button>
-    <button id="fullscreen" type="button">Pantalla completa</button>
-    <select id="speed" title="Velocidad de la sala">
-      <option value="1">x1</option>
-      <option value="2">x2</option>
-      <option value="4">x4</option>
-    </select>
-    <button id="leave" type="button">Salir</button>
+    <button id="cinema-tool" type="button" class="tool"><i data-icon="film" aria-hidden="true"></i><span>Cine</span></button>
+    <button id="toggle-panel" type="button" class="tool"><i data-icon="chat" aria-hidden="true"></i><span>Chat</span></button>
+    <button id="exchange-open" type="button" class="tool"><i data-icon="swap" aria-hidden="true"></i><span>Intercambio</span></button>
+    <button id="club-open" type="button" class="tool"><i data-icon="group" aria-hidden="true"></i><span>Grupo</span></button>
+    <button id="casino-open" type="button" class="tool"><i data-icon="casino" aria-hidden="true"></i><span>Casino</span></button>
+    <button id="settings-open" type="button" class="tool"><i data-icon="gear" aria-hidden="true"></i><span>Ajustes</span></button>
   </header>
 
   <div id="ask" hidden>
@@ -149,6 +140,8 @@
   <button id="edge" type="button" aria-label="Pantallas de tus amigos" aria-controls="side" aria-expanded="false"><span></span></button>
   <button id="battle" type="button" hidden></button>
   <button id="contest" type="button" hidden></button>
+  <button id="photo-toast" type="button" hidden>Foto de la medalla · ver</button>
+  <button id="cinema-exit" type="button" hidden>Salir del cine</button>
 
   <div id="reactions" aria-label="Reacciones rápidas"></div>
 
@@ -164,28 +157,14 @@
   <form id="quick-chat" class="row" hidden>
     <input id="quick-input" maxlength="200" autocomplete="off" enterkeyhint="send" placeholder="Mensaje" aria-label="Mensaje">
     <button>Enviar</button>
-    <button id="quick-close" type="button" aria-label="Cerrar">✕</button>
+    <button id="quick-close" type="button" aria-label="Cerrar"><i data-icon="close" aria-hidden="true"></i></button>
   </form>
 
-  <aside id="panel" hidden>
-    <button id="panel-close" type="button" aria-label="Cerrar">✕</button>
-    <div id="trade-section" hidden>
-      <h2>Intercambio</h2>
-      <p class="hint">Sin cable ni menús: los dos caminando por el mapa.</p>
-      <div id="trade-buttons" class="row"></div>
-    </div>
-    <h2>Dinero</h2>
-    <p class="hint">Para ti, caminando por el mapa. Después guarda en el juego.</p>
-    <div class="row">
-      <button type="button" data-money="0">+ ₽ 10.000</button>
-      <button type="button" data-money="1">+ ₽ 100.000</button>
-      <button type="button" data-money="2">+ ₽ 1.000.000</button>
-    </div>
-    <h2>Cable</h2>
-    <p class="hint">Antes de cambiarlo, salgan del multijugador dentro del juego.</p>
-    <p id="cable-state"></p>
-    <div id="cable-buttons" class="row"></div>
+  <aside id="panel" class="win" hidden>
+  <div class="win-head">
     <h2>Chat</h2>
+    <button type="button" class="win-close" id="panel-close" aria-label="Cerrar"><i data-icon="close" aria-hidden="true"></i></button>
+  </div>
     <ul id="chat-log"></ul>
     <form id="chat-form" class="row">
       <input id="chat-input" maxlength="200" autocomplete="off">
@@ -194,19 +173,82 @@
   </aside>
 
   <div id="touch">
-    <div class="shoulders"><button data-key="l">L</button><span class="middle"><button id="menu" type="button" aria-label="Menú">≡</button><button id="react" type="button" aria-label="Reacciones" aria-controls="reactions">☺</button><button id="say" type="button" aria-label="Escribir en el chat" aria-controls="quick-chat">✎</button></span><button data-key="r">R</button></div>
+    <div class="shoulders"><button data-key="l">L</button><span class="middle"><button id="menu" type="button" aria-label="Menú"><i data-icon="menu" aria-hidden="true"></i></button><button id="react" type="button" aria-label="Reacciones" aria-controls="reactions"><i data-icon="smile" aria-hidden="true"></i></button><button id="say" type="button" aria-label="Escribir en el chat" aria-controls="quick-chat"><i data-icon="pencil" aria-hidden="true"></i></button><button id="clip-touch" type="button" aria-label="Guardar clip"><i data-icon="film" aria-hidden="true"></i></button></span><button data-key="r">R</button></div>
     <div class="dpad">
-      <button data-key="up left"></button><button data-key="up">▲</button><button data-key="up right"></button>
-      <button data-key="left">◀</button><span></span><button data-key="right">▶</button>
-      <button data-key="down left"></button><button data-key="down">▼</button><button data-key="down right"></button>
+      <button data-key="up left"></button><button data-key="up" aria-label="Arriba"><i data-icon="up" aria-hidden="true"></i></button><button data-key="up right"></button>
+      <button data-key="left" aria-label="Izquierda"><i data-icon="left" aria-hidden="true"></i></button><span></span><button data-key="right" aria-label="Derecha"><i data-icon="right" aria-hidden="true"></i></button>
+      <button data-key="down left"></button><button data-key="down" aria-label="Abajo"><i data-icon="down" aria-hidden="true"></i></button><button data-key="down right"></button>
     </div>
     <div class="actions"><button data-key="b">B</button><button data-key="a">A</button></div>
     <div class="system"><button data-key="select">SELECT</button><button data-key="start">START</button></div>
   </div>
-  <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando. T = escribir en el chat, 1 a 6 = reacciones.</p>
+  <p class="hint keys">Teclado: flechas, X = A, Z = B, A = L, S = R, Enter = Start, Borrar = Select. También sirve un mando. T = escribir en el chat, 1 a 6 = reacciones (con mando, la cruceta; se cambia en Ajustes).</p>
 </main>
 
-<dialog id="pad">
+<dialog id="exchange" class="win">
+  <div class="win-head">
+    <h2>Intercambio</h2>
+    <button type="button" class="win-close" data-close aria-label="Cerrar"><i data-icon="close" aria-hidden="true"></i></button>
+  </div>
+    <div id="trade-section" hidden>
+      <h2>Cambiar o donar</h2>
+      <p class="hint">Sin cable ni menús: los dos caminando por el mapa.</p>
+      <div id="trade-buttons" class="row"></div>
+    </div>
+    <div id="money-section" hidden>
+      <h2><i data-icon="crown" aria-hidden="true"></i> Dar dinero</h2>
+      <p class="hint">Solo tú, como anfitrión. Llega cuando esa persona camina por el mapa; después debe guardar.</p>
+      <p class="label">A quién</p>
+      <div id="money-to" class="chips"></div>
+      <p class="label">Cuánto</p>
+      <div id="money-amount" class="chips"></div>
+      <button id="money-give" type="button"></button>
+    </div>
+    <h2>Cable</h2>
+    <p class="hint">Antes de cambiarlo, salgan del multijugador dentro del juego.</p>
+    <p id="cable-state"></p>
+    <div id="cable-buttons" class="row"></div>
+</dialog>
+
+<dialog id="settings" class="win">
+  <div class="win-head">
+    <h2>Ajustes</h2>
+    <button type="button" class="win-close" data-close aria-label="Cerrar"><i data-icon="close" aria-hidden="true"></i></button>
+  </div>
+  <h3>Sonido</h3>
+  <div class="row">
+    <button id="mute" type="button">Sonido: sí</button>
+    <input type="range" id="volume" min="0" max="100" step="5" aria-label="Volumen" title="Volumen">
+    <button id="alert-sounds" type="button">Avisos: con sonido</button>
+  </div>
+  <h3>Controles</h3>
+  <div class="row">
+    <button id="adjust" type="button">Botones en pantalla</button>
+    <button id="pad-setup" type="button">Mando</button>
+    <button id="pad-emotes" type="button">Cruceta: emotes</button>
+    <button id="fullscreen" type="button">Pantalla completa</button>
+  </div>
+  <h3>Vista</h3>
+  <div class="row">
+    <button id="cinema-open" type="button">Modo cine</button>
+  </div>
+  <h3>Partida</h3>
+  <div class="row">
+    <label class="field">Velocidad
+      <select id="speed" title="Velocidad de la sala">
+        <option value="1">x1</option>
+        <option value="2">x2</option>
+        <option value="4">x4</option>
+      </select>
+    </label>
+    <button id="shot" type="button">Captura</button>
+    <button id="clips-toggle" type="button">Clips: no</button>
+    <button id="share-game" type="button">Compartir sala</button>
+  </div>
+  <button id="leave" type="button">Salir de la sala</button>
+</dialog>
+
+<dialog id="pad" class="win">
   <h2>Mando</h2>
   <p id="pad-text"></p>
   <div class="row">
@@ -216,7 +258,7 @@
   </div>
 </dialog>
 
-<dialog id="trade">
+<dialog id="trade" class="win">
   <h2>Intercambio</h2>
   <p id="trade-text"></p>
   <div id="trade-list"></div>
@@ -226,24 +268,53 @@
   </div>
 </dialog>
 
-<dialog id="club">
+<dialog id="club" class="win">
+  <div class="win-head">
+    <h2>Grupo</h2>
+    <button type="button" class="win-close" id="club-close" aria-label="Cerrar"><i data-icon="close" aria-hidden="true"></i></button>
+  </div>
   <div class="row tabs">
     <button type="button" data-view="card">Fichas</button>
     <button type="button" data-view="contest">Reto</button>
     <button type="button" data-view="podium">Podio</button>
     <button type="button" data-view="hall">Salón de la fama</button>
-    <button id="club-close" type="button" aria-label="Cerrar">✕</button>
+    <button type="button" data-view="graves">Cementerio</button>
+    <button type="button" data-view="totals">Historial</button>
   </div>
   <div id="club-body"></div>
 </dialog>
 
+<dialog id="casino" class="win">
+  <div class="win-head">
+    <h2>Casino</h2>
+    <button type="button" class="win-close" id="casino-close" aria-label="Cerrar"><i data-icon="close" aria-hidden="true"></i></button>
+  </div>
+  <div class="row tabs">
+    <button type="button" data-game="slots">Tragamonedas</button>
+    <button type="button" data-game="roulette">Ruleta</button>
+    <button type="button" data-game="race">Carrera</button>
+  </div>
+  <p id="casino-balance"></p>
+  <div id="casino-body"></div>
+  <p class="hint">Solo dinero del juego. Hay que estar caminando por el mapa; guarda dentro del juego para conservarlo.</p>
+</dialog>
+
 <dialog id="summary">
   <h2>Resumen de la sesión</h2>
-  <p id="summary-time" class="hint"></p>
-  <ul id="summary-list"></ul>
+  <div id="summary-card"></div>
   <div class="row">
-    <button id="summary-copy" type="button">Copiar</button>
+    <button id="summary-share" type="button" hidden></button>
+    <button id="summary-copy" type="button">Copiar texto</button>
     <button id="summary-close" type="button">Cerrar</button>
+  </div>
+</dialog>
+
+<dialog id="photo">
+  <h2>Foto de la medalla</h2>
+  <div id="photo-card"></div>
+  <div class="row">
+    <button id="photo-share" type="button" hidden></button>
+    <button id="photo-close" type="button">Cerrar</button>
   </div>
 </dialog>
 
@@ -258,7 +329,7 @@
 document.getElementById('update').onclick = async (event) => {
   event.target.disabled = true;
   event.target.textContent = 'Actualizando…';
-  const files = ['./', 'index.html', 'js/arrow.js', 'js/club.js', 'js/challenge.js', 'js/effects.js', 'styles.css', 'mgba-splitscreen-web.js', 'mgba-splitscreen-web.wasm', 'js/app.js', 'js/emotes.js', 'js/engine.js', 'js/faces.js', 'js/input.js', 'js/media.js', 'js/net.js', 'js/room.js', 'js/sparkle.js', 'js/store.js', 'js/swapfx.js', 'js/team.js', 'js/trade.js'];
+  const files = ['./', 'index.html', 'js/arrow.js', 'js/icons.js', 'js/clips.js', 'js/summary.js', 'js/stats.js', 'js/faint.js','js/cinema.js', 'js/club.js', 'js/challenge.js', 'js/effects.js', 'js/casino.js', 'styles.css', 'mgba-splitscreen-web.js', 'mgba-splitscreen-web.wasm', 'js/app.js', 'js/emotes.js', 'js/engine.js', 'js/faces.js', 'js/input.js', 'js/media.js', 'js/net.js', 'js/room.js', 'js/sparkle.js', 'js/store.js', 'js/swapfx.js', 'js/team.js', 'js/trade.js'];
   await Promise.allSettled(files.map((file) => fetch(file, { cache: 'reload' }).then((r) => r.arrayBuffer())));
   location.reload();
 };

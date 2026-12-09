@@ -3,6 +3,7 @@
 // un regalo que se abre al llegar. Ocupa solo una franja de la pantalla y no
 // recibe toques. Todo son animaciones CSS con retraso: sin temporizadores salvo
 // el que la quita (la duración tiene que coincidir con la del CSS).
+import { icon } from './icons.js';
 
 const TOTAL_MS = 4200;
 const GIFT_MS = 4800;
@@ -44,7 +45,8 @@ function hearts(x) {
   const box = el('span', 'burst');
   box.style.left = x;
   for (let i = 0; i < 7; i++) {
-    const heart = el('i', 'heart', '♥');
+    const heart = el('i', 'heart');
+    heart.append(icon('heart'));
     heart.style.setProperty('--x', `${(i - 3) * 14}px`);
     heart.style.setProperty('--y', `${-26 - (i % 3) * 12}px`);
     heart.style.animationDelay = `${3.05 + (i % 4) * 0.12}s`;
@@ -88,7 +90,9 @@ export function tradeFx({ anchor, a, b, gift }) {
   }
 
   for (const [side, who] of [['left', a.who], ['right', b.who]]) card.append(el('span', `who ${side}`, who));
-  card.append(el('b', 'result', gift ? `${a.who} le regaló ${a.name} a ${b.who} ♥` : `¡${a.name} por ${b.name}!`));
+  const result = el('b', 'result', gift ? `${a.who} le regaló ${a.name} a ${b.who} ` : `¡${a.name} por ${b.name}!`);
+  if (gift) result.append(icon('heart'));
+  card.append(result);
   document.body.append(card);
   setTimeout(() => card.remove(), gift ? GIFT_MS : TOTAL_MS);
 }

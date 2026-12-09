@@ -33,16 +33,13 @@ button:disabled { opacity: .5; cursor: default; }
 #lobby-players li[data-level="bad"]::after { color: #ff6b6b; }
 .ping-good { color: #6fd3b2; }
 #trainer { margin: 4px 0; font-size: .8rem; color: #aaa; text-align: center; flex-basis: 100%; }
-#summary { max-width: min(460px, 92vw); padding: 20px 24px; background: #000; color: #fff; border: 2px solid #ffffff73; border-radius: 16px; }
-#summary::backdrop { background: #000c; }
-#summary h2 { margin: 0 0 4px; font-size: 1.1rem; font-weight: 400; }
-#summary ul { list-style: none; padding: 0; margin: 12px 0 16px; }
-#summary li { display: grid; gap: 2px; padding: 10px 0; border-top: 1px solid #333; }
-#summary li span { color: #aaa; font-size: .85rem; }
-#trade { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 9; width: min(440px, 92vw); max-height: 92dvh; overflow: auto; padding: 14px 18px; background: #000; color: #fff; border: 2px solid #6fd3b2; border-radius: 16px; }
-#trade h2 { margin: 0; font-size: 1rem; font-weight: 400; }
-#pad { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 9; width: min(440px, 92vw); padding: 14px 18px; background: #000; color: #fff; border: 2px solid #6fd3b2; border-radius: 16px; }
-#pad h2 { margin: 0; font-size: 1rem; font-weight: 400; }
+#summary, #photo { max-width: min(460px, 92vw); padding: 20px 24px; background: #000; color: #fff; border: 2px solid #ffffff73; border-radius: 16px; }
+#summary::backdrop, #photo::backdrop { background: #000c; }
+#summary h2, #photo h2 { margin: 0 0 10px; font-size: 1.1rem; font-weight: 400; }
+#summary-card, #photo-card { min-height: 120px; margin-bottom: 14px; }
+#summary-card canvas, #photo-card canvas { display: block; margin: 0 auto; width: auto; height: auto; aspect-ratio: auto; image-rendering: auto; max-width: 100%; max-height: 66vh; max-height: 66dvh; border: 1px solid #333; border-radius: 12px; }
+#summary .row, #photo .row { justify-content: center; }
+#photo-toast { position: fixed; z-index: 6; bottom: 72px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; padding: 6px 14px; background: #000; border: 2px solid #ffd54a; border-radius: 20px; font-size: .85rem; }
 #trade p { margin: 6px 0 10px; }
 #trade-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
 #trade-list button { display: flex; align-items: center; gap: 8px; padding: 4px 8px; text-align: left; min-width: 0; font-size: .85rem; }
@@ -124,7 +121,10 @@ button:disabled { opacity: .5; cursor: default; }
 
 #game { max-width: none; padding: 8px; }
 #game header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-#game header button, #game header select { padding: 5px 9px; font-size: .85rem; }
+.tool { display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: .85rem; }
+.tool i { font-style: normal; font-size: 1.05rem; line-height: 1; }
+.tool.unread { border-color: #ff6b6b; }
+.tool.unread span::after { content: " •"; color: #ff6b6b; }
 #stats { color: #888; font-size: .85rem; }
 .grow { flex: 1; }
 #ask { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #000; border: 2px solid #6fd3b2; border-radius: 12px; padding: 8px 12px; margin-top: 8px; }
@@ -151,12 +151,10 @@ canvas { display: block; background: #000; image-rendering: pixelated; aspect-ra
 #thumbs figure { cursor: pointer; }
 #thumbs canvas { width: 160px; }
 figcaption { font-size: .8rem; color: #888; }
-#panel { max-width: 520px; margin: 12px auto; background: #000; border: 1px solid #333; border-radius: 12px; padding: 12px; }
 #cable-state { color: #6fd3b2; }
 #chat-log li { border-top: 1px solid #222; padding: 3px 0; }
 #chat-log { list-style: none; padding: 0; margin: 0 0 8px; max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
 #chat-input, #quick-input { flex: 1; min-width: 0; }
-#panel-close { float: right; padding: 4px 12px; }
 #say { display: none; }
 .keys { text-align: center; }
 #side { display: contents; }
@@ -248,8 +246,6 @@ figcaption { font-size: .8rem; color: #888; }
 @keyframes guide-pulse { from { scale: .85; } to { scale: 1.2; } }
 
 /* Ventana «Grupo» (js/club.js). */
-#club { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 9; width: min(480px, 94vw); max-height: 92dvh; overflow: auto; padding: 12px 14px; background: #000; color: #fff; border: 2px solid #6fd3b2; border-radius: 16px; }
-#club .tabs { margin-bottom: 10px; }
 #club button { padding: 5px 10px; font-size: .85rem; }
 #club button[aria-pressed="true"] { background: #ffffff26; border-color: #fff; }
 #club h3 { margin: 0 0 6px; font-size: 1rem; font-weight: 400; }
@@ -300,8 +296,152 @@ figcaption { font-size: .8rem; color: #888; }
 .fx .big b { font-size: 1.5rem; color: #ffd54a; }
 .fx .big .faces { display: flex; justify-content: center; max-width: 100%; }
 .fx .big img { width: 44px; height: 44px; min-width: 0; object-fit: contain; image-rendering: pixelated; animation: fx-faint .7s ease-in both; }
-#ko .big { border-color: #ff6b6b; }
-#ko .big b { color: #ff6b6b; font-size: 2.4rem; letter-spacing: .2em; }
+/* Caída de un Pokémon: golpe del color del tipo, caída y su alma que sube. */
+.fall, .wipe { position: fixed; z-index: 6; overflow: hidden; pointer-events: none; display: grid; justify-items: center; align-content: center; gap: 6px; text-align: center; color: #fff; text-shadow: 0 0 6px #000, 0 0 6px #000, 0 2px 0 #000; container-type: size; }
+.fall { background: radial-gradient(circle, #000a 20%, #000e); animation: fall-in 3.2s both; }
+.fall .flash, .wipe .flash { position: absolute; inset: 0; background: var(--tone, #ff2b2b); opacity: 0; animation: fall-flash .5s .15s ease-out; }
+.fall .stage, .wipe .fallen > div { position: relative; }
+.fall .stage { width: 52cqh; height: 52cqh; animation: fall-shake .55s .2s linear 2; }
+.fall .stage img, .wipe .fallen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.fall .victim { animation: fall-down .8s 1.5s cubic-bezier(.5, 0, 1, .6) forwards; filter: drop-shadow(0 0 10px var(--tone)); }
+.fall .soul { opacity: 0; filter: brightness(0) invert(1) drop-shadow(0 0 8px var(--tone)); animation: fall-soul 1.3s 1.9s ease-out; }
+.fall canvas.blow { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; image-rendering: auto; background: none; border: 0; }
+.fall .text { position: relative; display: grid; gap: 2px; animation: fall-text .4s 1.7s ease-out both; }
+.fall .text b { font-size: clamp(1rem, 9cqh, 1.8rem); color: var(--tone); }
+.fall .text span { font-size: clamp(.7rem, 5cqh, 1rem); }
+.fall.small { align-content: start; justify-items: center; background: none; }
+.fall.small .flash, .fall.small canvas { display: none; }
+.fall.small .stage { width: 22cqh; height: 22cqh; margin-top: 4px; }
+.fall.small .text { padding: 2px 10px; background: #000d; border: 1px solid var(--tone); border-radius: 20px; }
+.fall.small .text b { font-size: .85rem; }
+.fall.small .text span { font-size: .7rem; }
+/* Agua: el chorro lo saca de la pantalla. Fuego: queda chamuscado. Eléctrico:
+   se le ven los huesitos y queda negro. */
+.fall.special:not(.dizzy) .soul { display: none; }
+.fall .prop { position: absolute; pointer-events: none; }
+.fall .prop svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.fall .piece { opacity: 0; }
+/* Normal: queda grogui, con estrellas dando vueltas. */
+.fall .orbit { left: 50%; top: 8%; }
+.fall .orbit i { position: absolute; margin: -.5em; font-style: normal; font-size: 8cqh; color: #ffd54a; opacity: 0; animation: orbit 1s calc(var(--n) * -.333s + .4s) linear 3; }
+@keyframes orbit { 0%, 100% { opacity: 1; translate: -22cqh 0; scale: .9; } 25% { opacity: 1; translate: 0 5cqh; scale: 1.2; } 50% { opacity: 1; translate: 22cqh 0; scale: .9; } 75% { opacity: 1; translate: 0 -5cqh; scale: .6; } }
+/* Lucha: un puñetazo lo manda al cielo y queda un destello. */
+.fall.punch .victim { animation: punch-fly .9s .55s cubic-bezier(.2, .6, .6, 1) forwards; }
+.fall .fist { width: 55%; height: 55%; left: 20%; top: 40%; opacity: 0; animation: punch-hit .7s .2s ease-in; }
+.fall .twinkle { width: 18%; height: 18%; left: 100%; top: -18%; opacity: 0; animation: twinkle .7s 1.45s ease-out; }
+@keyframes punch-hit { 0% { opacity: 0; translate: -120% 150%; scale: .6; } 30% { opacity: 1; } 55% { opacity: 1; translate: 0 0; scale: 1.5; } 100% { opacity: 0; translate: 30% -40%; scale: 1.3; } }
+@keyframes punch-fly { to { translate: 66% -78%; rotate: 900deg; scale: .02; } }
+@keyframes twinkle { 50% { opacity: 1; rotate: 90deg; scale: 1.6; } 100% { opacity: 0; rotate: 180deg; scale: .2; } }
+/* Volador: un remolino lo levanta y se lo lleva. */
+.fall.tornado .victim { animation: tornado-up 1.7s .4s ease-in forwards; }
+.fall .funnel { left: -5%; top: -5%; width: 110%; height: 110%; opacity: 0; animation: funnel 2.2s .15s both; }
+@keyframes funnel { 0% { opacity: 0; scale: .2 1; } 20%, 80% { opacity: .95; } 30% { scale: 1.1 1; } 45% { scale: .85 1; } 60% { scale: 1.1 1; } 100% { opacity: 0; translate: 0 -60%; } }
+@keyframes tornado-up { 12% { scale: -1 1; } 24% { scale: 1 1; translate: -10% -6%; } 36% { scale: -1 1; } 48% { scale: 1 1; translate: 12% -18%; } 60% { scale: -.8 .8; } 72% { scale: .8 .8; translate: -10% -45%; } 100% { translate: 8% -170%; scale: -.2 .2; opacity: 0; } }
+/* Veneno: se pone morado y se derrite. */
+.fall.melt .victim { transform-origin: 50% 92%; animation: melt 1.9s .4s ease-in forwards; }
+.fall .puddle { left: 5%; width: 90%; bottom: 2%; height: 16%; border-radius: 50%; background: radial-gradient(#d68bff, #7a1fb0); opacity: 0; animation: puddle 1.4s 1s ease-out forwards; }
+@keyframes melt { 25% { filter: sepia(1) saturate(6) hue-rotate(230deg); } 100% { filter: sepia(1) saturate(7) hue-rotate(230deg) brightness(.7); scale: 1.35 .06; opacity: .35; } }
+@keyframes puddle { from { opacity: 0; scale: .2; } to { opacity: .95; scale: 1; } }
+/* Tierra: se lo traga el suelo. */
+.fall.sink .victim { animation: swallow 1.5s .6s ease-in forwards; }
+.fall .hole { left: -5%; width: 110%; bottom: -8%; height: 22%; opacity: 0; animation: puddle .45s .25s ease-out forwards; }
+@keyframes swallow { from { translate: 0 0; clip-path: inset(-20% -20% 0 -20%); } to { translate: 0 100%; clip-path: inset(-20% -20% 100% -20%); } }
+/* Roca: un pedrusco lo aplasta. */
+.fall.crush .victim { transform-origin: 50% 95%; animation: squash .14s .66s ease-in forwards; }
+.fall .boulder { left: -8%; width: 116%; height: 76%; top: 14%; animation: boulder .75s cubic-bezier(.6, 0, 1, 1) both; }
+.fall .dust { left: -25%; width: 150%; bottom: -4%; height: 26%; border-radius: 50%; background: radial-gradient(#d9c49acc, transparent 70%); opacity: 0; animation: dust .8s .72s ease-out; }
+@keyframes boulder { from { translate: 0 -190cqh; rotate: -35deg; } 90% { translate: 0 0; rotate: 0deg; } 95% { translate: 0 -4%; } }
+@keyframes squash { to { scale: 1.6 .1; filter: brightness(.7); } }
+@keyframes dust { 0% { opacity: 0; scale: .3; } 25% { opacity: 1; } 100% { opacity: 0; scale: 1.5; } }
+/* Bicho: queda envuelto en un capullo. */
+.fall.cocoon .victim { animation: wrapped 1s .8s forwards; }
+.fall .silk { inset: 0; opacity: 0; animation: silk 1.1s .5s ease-out forwards, wobble .5s 1.8s ease-in-out 2; }
+@keyframes wrapped { to { opacity: 0; scale: .7; } }
+@keyframes silk { from { opacity: 0; scale: 1.6; rotate: -60deg; } to { opacity: 1; scale: 1; rotate: 0deg; } }
+@keyframes wobble { 25% { rotate: -9deg; } 75% { rotate: 9deg; } }
+/* Fantasma: su sombra se lo traga y quedan unos ojos. */
+.fall.ghost .victim { animation: swallow 1.3s .7s ease-in forwards; }
+.fall .shadow { left: -8%; width: 116%; bottom: -10%; height: 24%; border-radius: 50%; background: radial-gradient(#000 55%, #3a1a6e 70%, transparent 72%); opacity: 0; animation: puddle .6s .25s ease-out forwards; }
+.fall .eyes { left: 22%; width: 56%; top: 38%; height: 20%; opacity: 0; filter: drop-shadow(0 0 8px #8a6cff); animation: eyes 1s 2s ease-out; }
+@keyframes eyes { 0% { opacity: 0; scale: 1 .1; } 20%, 55% { opacity: 1; scale: 1; } 65% { scale: 1 .1; } 75% { opacity: 1; scale: 1; } 100% { opacity: 0; } }
+/* Acero: un tajo lo parte en dos. */
+.fall.slice .victim { animation: vanish 1ms .6s forwards; }
+.fall .cut { left: -20%; width: 140%; top: 49%; height: 7px; background: #fff; box-shadow: 0 0 14px 4px #cfe3f0; rotate: -17deg; opacity: 0; animation: cut .6s .3s ease-out; }
+.fall.slice .p0 { animation: slice-top .9s .6s ease-in both; }
+.fall.slice .p1 { animation: slice-low .9s .6s ease-in both; }
+@keyframes vanish { to { opacity: 0; } }
+@keyframes cut { 0% { opacity: 1; scale: 0 1; } 40% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: 1 .2; } }
+@keyframes slice-top { 0%, 20% { opacity: 1; translate: 0 0; } 55% { opacity: 1; translate: 28% -24%; rotate: 14deg; } 100% { opacity: 0; translate: 46% -26%; rotate: 24deg; filter: grayscale(1); } }
+@keyframes slice-low { 0%, 20% { opacity: 1; translate: 0 0; } 55% { opacity: 1; translate: -20% 14%; rotate: -10deg; } 100% { opacity: 0; translate: -30% 40%; rotate: -20deg; filter: grayscale(1); } }
+/* Planta: las lianas lo envuelven y le sacan las fuerzas. */
+.fall.drain .victim { transform-origin: 50% 95%; animation: drain 1.5s .8s ease-in forwards; }
+.fall .vines { inset: 0; z-index: 1; }
+.fall .vines path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw .9s .35s ease-out forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes drain { to { filter: sepia(1) saturate(1.6) brightness(.5); scale: .72 .66; } }
+/* Psíquico: flota, se retuerce y desaparece. */
+.fall.float .victim { animation: psychic 2.1s .3s ease-in-out forwards; }
+@keyframes psychic { 20% { translate: 0 -14%; filter: drop-shadow(0 0 16px #ff5fae); } 35% { rotate: -14deg; scale: 1.2 .8; } 50% { rotate: 14deg; scale: .75 1.25; filter: hue-rotate(120deg) drop-shadow(0 0 20px #ff5fae); } 70% { translate: 0 -18%; rotate: 360deg; scale: 1; opacity: 1; } 100% { translate: 0 -18%; rotate: 1080deg; scale: 0; opacity: 0; filter: brightness(4); } }
+/* Hielo: queda en un bloque que después se rompe. */
+.fall.freeze .victim { animation: freeze .5s .5s forwards, vanish 1ms 1.9s forwards; }
+.fall .ice { left: 4%; width: 92%; top: 0; bottom: 0; border: 3px solid #e8fdff; border-radius: 10px; background: linear-gradient(135deg, #ffffffaa, #9ff3ff55 30%, #5fd0ff66 60%, #ffffff77); box-shadow: 0 0 22px #9ff3ff, inset 0 0 18px #fff; opacity: 0; animation: ice .5s .5s ease-out forwards, vanish 1ms 1.9s forwards; }
+.fall.freeze .piece { filter: brightness(1.3) sepia(1) hue-rotate(150deg) saturate(2.5); animation: shatter .9s 1.9s ease-in both; }
+.fall.freeze .p0 { --to: -45% -30%; } .fall.freeze .p1 { --to: 45% -38%; } .fall.freeze .p2 { --to: -38% 55%; } .fall.freeze .p3 { --to: 42% 48%; }
+@keyframes freeze { to { filter: brightness(1.3) sepia(1) hue-rotate(150deg) saturate(2.5); } }
+@keyframes ice { from { opacity: 0; scale: 1.5; } to { opacity: 1; scale: 1; } }
+@keyframes shatter { 0% { opacity: 1; } 100% { opacity: 0; translate: var(--to); rotate: 35deg; } }
+/* Dragón: una explosión que no deja más que el cráter. */
+.fall.blast .victim { animation: blasted .8s .35s forwards; }
+.fall .fireball { inset: 0; z-index: 1; border-radius: 50%; background: radial-gradient(#fff 12%, #b9a8ff 30%, #7a6cff 50%, #3a1ac055 65%, transparent 72%); opacity: 0; animation: boom 1.4s .45s ease-out; }
+.fall .crater { left: 0; width: 100%; bottom: -4%; height: 18%; border-radius: 50%; background: radial-gradient(#000 45%, #2a1a50 60%, transparent 72%); opacity: 0; animation: puddle .4s 1.2s ease-out forwards; }
+@keyframes blasted { 50% { filter: brightness(6); scale: 1.15; opacity: 1; } 100% { filter: brightness(8); scale: .5; opacity: 0; } }
+@keyframes boom { 0% { opacity: 0; scale: .1; } 35% { opacity: 1; scale: 1.6; } 100% { opacity: 0; scale: 2.3; } }
+/* Siniestro: todo a oscuras, zarpazo, y aparece tendido. */
+.fall.claw .victim { animation: clawed 2s .2s forwards; }
+.fall .dark { inset: -60cqh -60cqw; background: #000; opacity: 0; animation: blackout 1.7s .2s both; }
+.fall .slashes { inset: 0; z-index: 1; animation: vanish .5s 1.6s forwards; }
+.fall .slashes path { stroke-dasharray: 1; stroke-dashoffset: 1; filter: drop-shadow(0 0 6px #ff2b4d); animation: draw .18s ease-out forwards; }
+.fall .slashes path:nth-child(1) { animation-delay: .65s; } .fall .slashes path:nth-child(2) { animation-delay: .85s; } .fall .slashes path:nth-child(3) { animation-delay: 1.05s; }
+@keyframes blackout { 15%, 75% { opacity: .96; } 0%, 100% { opacity: 0; } }
+@keyframes clawed { 0%, 55% { translate: 0 0; rotate: 0deg; } 56%, 100% { translate: 0 16%; rotate: 80deg; filter: grayscale(1) brightness(.45); } }
+/* Hada: se vuelve rosa y se deshace en corazones. */
+.fall.charm .victim { animation: charmed 1.9s .4s ease-in forwards; }
+.fall .hearts { inset: 0; }
+.fall .hearts i { position: absolute; left: calc(12% + var(--n) * 12%); top: 55%; font-style: normal; font-size: 9cqh; color: #ff7fd0; opacity: 0; animation: heart-up 1.2s calc(1s + var(--n) * .13s) ease-out; }
+@keyframes charmed { 30% { filter: sepia(1) saturate(4) hue-rotate(280deg) drop-shadow(0 0 14px #ffa8e0); translate: 0 -8%; } 100% { filter: brightness(2.5) sepia(1) saturate(3) hue-rotate(280deg); translate: 0 -28%; opacity: 0; scale: .8; } }
+@keyframes heart-up { 0% { opacity: 0; translate: 0 0; scale: .4; } 30% { opacity: 1; } 100% { opacity: 0; translate: 0 -34cqh; scale: 1.2; } }
+.fall.splash .stage { z-index: 1; } /* por delante del agua, para ver cómo se lo lleva */
+.fall.splash .victim { animation: splash-out .8s .55s cubic-bezier(.55, 0, 1, .5) forwards; }
+.fall.burn .victim { animation: burn-char 1.4s .5s ease-in forwards; }
+.fall.shock .victim { animation: shock-flick .24s .25s steps(1) 6, shock-char .25s 1.7s forwards; }
+.fall .bones { position: absolute; inset: 0; opacity: 0; animation: shock-bones .24s .25s steps(1) 6; }
+.fall .bones svg { width: 100%; height: 100%; }
+.fall .smoke { position: absolute; top: 18%; width: 14%; height: 14%; border-radius: 50%; background: #b9b9b9; filter: blur(4px); opacity: 0; animation: smoke-up 1s ease-out; }
+@keyframes splash-out { 20% { translate: 4cqw -2cqh; rotate: 25deg; } to { translate: 90cqw -22cqh; rotate: 620deg; } }
+@keyframes burn-char { 35% { filter: brightness(1.2) sepia(1) saturate(5) hue-rotate(-30deg) drop-shadow(0 0 14px #ff7b1c); } 100% { filter: brightness(.34) sepia(.7) contrast(1.3) drop-shadow(0 0 6px #ff7b1c88); translate: 0 5%; } }
+@keyframes shock-flick { 0%, 100% { filter: drop-shadow(0 0 12px #ffe23f); } 50% { filter: brightness(0) drop-shadow(0 0 3px #ffe23f) drop-shadow(0 0 14px #ffe23f); } }
+@keyframes shock-bones { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+@keyframes shock-char { to { filter: brightness(.14) drop-shadow(0 0 4px #ffffff66); translate: 0 5%; } }
+@keyframes smoke-up { 0% { opacity: 0; translate: 0 0; scale: .5; } 25% { opacity: .7; } 100% { opacity: 0; translate: 0 -260%; scale: 2; } }
+/* Derrota del equipo: oscurece, caen las letras y después cada uno. */
+.wipe { background: radial-gradient(circle, #1a0000e6 30%, #4a0000f2); gap: 4cqh; animation: fall-in 7s both; }
+.wipe .flash { animation-duration: .9s; }
+.wipe .title { display: flex; gap: .12em; font-size: clamp(1.8rem, 11cqw, 4rem); line-height: 1; color: #ff4d4d; animation: fall-shake .6s 1s linear; }
+.wipe .title span { animation: wipe-letter .45s cubic-bezier(.3, 1.7, .5, 1) both; }
+.wipe .fallen { display: flex; justify-content: center; gap: 1cqw; width: 96%; }
+.wipe .fallen > div { width: 15cqw; height: 15cqw; }
+.wipe .victim { animation: wipe-fall .8s var(--wait) ease-in forwards; }
+.wipe .soul { opacity: 0; filter: brightness(0) invert(1) drop-shadow(0 0 6px #ff8080); animation: fall-soul 1.4s var(--wait) ease-out; }
+.wipe p { margin: 0; font-size: clamp(.8rem, 4.5cqw, 1.2rem); animation: fall-text .5s 4s ease-out both; }
+@keyframes fall-in { 0% { opacity: 0; } 5%, 90% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes fall-flash { 0% { opacity: .85; } 100% { opacity: 0; } }
+@keyframes fall-shake { 0%, 100% { translate: 0 0; } 20% { translate: -9px 3px; } 40% { translate: 8px -3px; } 60% { translate: -6px 2px; } 80% { translate: 4px -1px; } }
+@keyframes fall-down { to { translate: 0 16%; rotate: 78deg; filter: grayscale(1) brightness(.45); opacity: .75; } }
+@keyframes fall-soul { 0% { opacity: 0; translate: 0 0; scale: 1; } 25% { opacity: .8; } 100% { opacity: 0; translate: 0 -70%; scale: .6; } }
+@keyframes fall-text { from { opacity: 0; translate: 0 12px; } }
+@keyframes wipe-letter { from { opacity: 0; translate: 0 -60px; scale: 2.2; } }
+@keyframes wipe-fall { 30% { filter: brightness(3) sepia(1) saturate(8) hue-rotate(-50deg); } to { translate: 0 18%; rotate: 80deg; filter: grayscale(1) brightness(.4); } }
+@media (prefers-reduced-motion: reduce) { .fall *, .wipe * { animation: none !important; } .fall .soul, .wipe .soul, .fall .flash, .wipe .flash { display: none; } }
 #winner .big { animation-duration: 6s; }
 @keyframes fx-fall { to { translate: 0 var(--fall); rotate: 540deg; } }
 @keyframes fx-pop { 0% { opacity: 0; scale: .6; } 10%, 88% { opacity: 1; scale: 1; } 100% { opacity: 0; } }
@@ -309,6 +449,42 @@ figcaption { font-size: .8rem; color: #888; }
 @media (prefers-reduced-motion: reduce) {
   .fx > i { display: none; }
 }
+
+/* Dar dinero (solo el anfitrión). */
+#money-section { padding: 10px 12px; margin: 14px 0; border: 2px solid #ffd54a; border-radius: 14px; }
+#money-section h2 { margin: 0; color: #ffd54a; }
+#money-section .hint { margin: 4px 0; }
+#money-section .label { margin: 10px 0 4px; font-size: .8rem; color: #aaa; }
+#money-section .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#money-section .chips button { flex: 1 1 88px; padding: 7px 8px; font-size: .85rem; white-space: nowrap; }
+#money-section button[aria-pressed="true"] { background: #ffd54a33; border-color: #ffd54a; }
+#money-give { width: 100%; margin-top: 12px; padding: 10px; background: #ffd54a; border-color: #ffd54a; color: #000; font-weight: 700; }
+.fx .from { position: absolute; left: 0; right: 0; top: 24%; text-align: center; color: #fff; text-shadow: 0 0 5px #000, 0 0 5px #000; animation: fx-pop 3.2s both; }
+.fx .notice { position: absolute; left: 6%; right: 6%; top: 6px; padding: 6px 10px; background: #000e; border: 2px solid #ffd54a; border-radius: 20px; text-align: center; font-size: .85rem; animation: fx-pop 4s both; }
+
+/* Casino (js/casino.js). */
+#casino .row { justify-content: center; align-items: center; flex-wrap: wrap; }
+#casino button, #casino select { padding: 5px 10px; font-size: .85rem; }
+#casino button[aria-pressed="true"] { background: #ffd54a33; border-color: #ffd54a; }
+#casino p { margin: 6px 0; }
+#casino-balance { color: #ffd54a; }
+#casino .stage { margin: 6px 0; }
+#casino .stage.slots { display: flex; justify-content: center; gap: 8px; }
+#casino .reel { display: grid; place-items: center; width: 84px; height: 84px; border: 2px solid #ffd54a; border-radius: 12px; background: #151515; }
+#casino .reel img { width: 72px; height: 72px; object-fit: contain; image-rendering: pixelated; }
+#casino .wheel { display: grid; place-items: center; width: 96px; height: 96px; margin: 0 auto; border: 6px double #ffd54a; border-radius: 50%; font-size: 2.2rem; background: #151515; }
+#casino .wheel[data-color="red"] { background: #b3261e; }
+#casino .wheel[data-color="black"] { background: #000; }
+#casino .wheel[data-color="green"] { background: #1b7f3b; }
+#casino .lane { position: relative; display: flex; justify-content: flex-end; align-items: center; height: 44px; border-bottom: 1px dashed #444; border-right: 3px double #fff; }
+#casino .lane img { position: absolute; left: 0; bottom: 2px; width: 40px; height: 40px; object-fit: contain; image-rendering: pixelated; }
+#casino .lane small { position: absolute; left: 46px; right: 90px; overflow: hidden; white-space: nowrap; text-align: left; color: #aaa; }
+#casino .lane button { position: relative; margin-right: 6px; }
+#casino .lane.winner { background: #ffd54a33; }
+#casino-result { min-height: 1.4em; font-size: 1.1rem; }
+#casino-result.won { color: #ffd54a; }
+#casino-result.lost { color: #ff6b6b; }
+@keyframes casino-run { to { left: calc(100% - 40px); } }
 
 /* Mantener el dedo en la pantalla de juego no debe seleccionar emotes ni textos. */
 #game { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -353,7 +529,7 @@ figcaption { font-size: .8rem; color: #888; }
   /* Tamaño y transparencia elegidos en cada móvil. */
   .dpad, .actions, .system, .middle, #touch [data-key="l"], #touch [data-key="r"] { zoom: var(--ctrl-scale, 1); }
   #touch button { opacity: var(--ctrl-opacity, 1); }
-  #game header #adjust { display: inline-block; }
+  #settings #adjust { display: inline-block; }
   #controls-panel:not([hidden]) { display: block; position: fixed; z-index: 8; top: 48px; left: 50%; transform: translateX(-50%); width: min(280px, 88vw); padding: 8px 12px; background: #000000f2; border: 1px solid #333; border-radius: 12px; }
   #controls-panel label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   #controls-panel input { flex: 1; max-width: 170px; padding: 0; }
@@ -366,7 +542,6 @@ figcaption { font-size: .8rem; color: #888; }
 
   /* Avisos y chat por encima, sin empujar el juego. */
   #ask { position: fixed; z-index: 8; top: 40px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92vw; }
-  #panel { position: fixed; z-index: 8; top: 42px; left: 50%; transform: translateX(-50%); width: min(520px, 92vw); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); overflow-y: auto; margin: 0; }
 }
 
 /* Móvil en vertical: juego a todo el ancho y controles abajo. */
@@ -461,6 +636,99 @@ figcaption { font-size: .8rem; color: #888; }
   #team { flex-basis: auto; }
   #team li { flex: 1 1 120px; min-width: 0; gap: 6px; padding: 3px; }
   #team .face { width: 48px; height: 48px; }
-  #panel { position: fixed; z-index: 8; top: 60px; right: 20px; width: 360px; max-height: calc(100vh - 80px); overflow-y: auto; margin: 0; }
   .keys { max-width: 760px; margin: 8px auto 0; }
 }
+
+/* Una sola forma de ventana: título arriba, cerrar siempre en la misma esquina.
+   En el móvil en vertical sube desde abajo, al alcance del pulgar. */
+.win { position: fixed; z-index: 9; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; width: min(440px, 94vw); max-width: none; max-height: 90vh; max-height: 90dvh; overflow: auto; overscroll-behavior: contain; padding: 0 16px 16px; background: #000; color: #fff; border: 2px solid #ffffff73; border-radius: 18px; }
+.win-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; margin: 0 -16px 12px; padding: 10px 12px 10px 16px; background: #000; border-bottom: 1px solid #333; text-align: left; }
+.win-head h2 { flex: 1; margin: 0; font-size: 1.05rem; font-weight: 400; }
+.win .win-close { width: 36px; height: 36px; padding: 0; border-radius: 50%; }
+.win h2 { font-size: 1rem; font-weight: 400; }
+.win h3 { margin: 14px 0 6px; font-size: .8rem; font-weight: 400; color: #aaa; text-transform: uppercase; letter-spacing: .08em; }
+.win > h2 { margin: 14px 0 6px; }
+.win .tabs { flex-wrap: nowrap; margin-bottom: 10px; }
+.win .tabs button { flex: 1; min-width: 0; }
+#pad > h2:first-child, #trade > h2:first-child { padding-top: 0; }
+#trade p { margin: 6px 0 10px; }
+#settings .row button, #exchange .row button { flex: 1 1 130px; }
+#settings .field { display: flex; flex: 1 1 130px; align-items: center; gap: 8px; margin: 0; }
+#settings .field:has(#speed[hidden]) { display: none; }
+#settings #volume { flex: 1; }
+#leave { width: 100%; margin-top: 20px; border-color: #ff6b6b; color: #ff6b6b; }
+#chat-log { max-height: 45vh; min-height: 80px; }
+
+@media (pointer: coarse) {
+  .tool { flex-direction: column; justify-content: center; gap: 3px; width: 62px; padding: 6px 2px; font-size: .6rem; }
+  .tool i { font-size: 1.35rem; }
+  #game:has(#side.open) header { justify-content: center; }
+  #stats { flex-basis: 100%; text-align: center; }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+  .win { top: auto; bottom: 0; left: 0; transform: none; width: 100%; max-height: 78vh; max-height: 78dvh; padding-bottom: calc(16px + env(safe-area-inset-bottom)); border-width: 2px 0 0; border-radius: 18px 18px 0 0; }
+}
+@media (pointer: fine) and (min-width: 900px) and (min-height: 560px) {
+  #panel { top: 62px; right: 20px; left: auto; transform: none; width: 360px; }
+}
+
+/* Iconos de línea: toman el tamaño y el color del texto. */
+.icon { width: 1em; height: 1em; flex: none; vertical-align: -.14em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[data-icon] { display: inline-flex; font-style: normal; }
+.tool [data-icon] { font-size: 1.15rem; }
+.win-close .icon, .more summary .icon, #save-remove .icon, #quick-close .icon { width: 18px; height: 18px; }
+.i-heart { color: #ff6b8b; }
+.i-crown, .i-coin, .i-trophy { color: #ffd54a; }
+#danmaku .icon, #swapfx .heart .icon { filter: drop-shadow(0 0 2px #000) drop-shadow(0 1px 2px #000); }
+.place.p0 { color: #ffd54a; } .place.p1 { color: #cfd6de; } .place.p2 { color: #d9955b; }
+@media (pointer: coarse) { .tool [data-icon] { font-size: 1.35rem; } }
+
+/* Favoritos de las reacciones. */
+#favorites { display: contents; }
+#reactions button { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+#favorites .emote { display: block; height: 28px; max-width: 48px; object-fit: contain; pointer-events: none; }
+#emotes .emote { pointer-events: none; }
+#emotes .emote-hint { grid-column: 1 / -1; margin: 2px 0; color: #999; font-size: .75rem; text-align: center; }
+
+/* Clips y cementerio. */
+#reactions #save-clip { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; }
+.graveyard { display: grid; gap: 10px; }
+.hall figure.fallen { border-color: #666; }
+.hall figure.fallen img { filter: grayscale(1) brightness(.75); }
+@media (pointer: coarse) {
+  #reactions #save-clip { display: none; }
+  #touch #clip-touch { min-width: 0; min-height: 0; width: 44px; height: 36px; padding: 0; font-size: 1.2rem; line-height: 1; }
+}
+
+/* Cinco pestañas en Grupo y la ayuda de las reacciones, sin desbordar. */
+#club .tabs { flex-wrap: wrap; justify-content: center; }
+#club .tabs button { flex: 1 0 auto; padding: 5px 8px; font-size: .8rem; white-space: nowrap; }
+#emotes .emote-hint { min-width: 0; white-space: normal; }
+#club .hall figure.fallen { border-color: #666; }
+
+/* Móvil en horizontal: ventanas a todo el alto y tarjeta de shiny bajo los botones. */
+@media (pointer: coarse) and (orientation: landscape) {
+  .win { width: min(520px, 76vw); max-height: calc(100vh - 8px); max-height: calc(100dvh - 8px); }
+  .win-head { margin-bottom: 6px; padding-block: 4px; }
+  .win h3 { margin: 8px 0 4px; }
+  #sparkle { margin-top: 46px; }
+}
+#emotes .emote-hint { padding: 0 12px; }
+@media (pointer: coarse) and (orientation: landscape) {
+  #casino .wheel { width: 52px; height: 52px; margin-block: 0; font-size: 1.2rem; }
+}
+
+/* Solo mirar: sin controles de juego ni cosas que cambian la partida. */
+#watch-only { margin-top: 10px; font-size: .85rem; }
+#cinema-tool { display: none; }
+body.spectator #cinema-tool { display: flex; }
+body.spectator :is(#exchange-open, #casino-open, #adjust, #pad-setup, #game .keys, #club .contest button, #settings .field),
+body.spectator #touch :is(.dpad, .actions, .system, [data-key]) { display: none !important; }
+
+/* Modo cine: solo la pantalla, a todo lo que dé la ventana. */
+body.cinema #game :is(header, #side, #edge, #touch, #reactions, .keys, #contest) { display: none !important; }
+body.cinema #game { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; max-width: none; margin: 0; padding: 0; }
+body.cinema #stage { display: grid; place-items: center; margin: 0; width: 100%; }
+body.cinema #main-canvas { width: min(100vw, 150vh - 45px); width: min(100vw, 150dvh - 45px); max-width: none; }
+body.cinema #main-label { position: static; transform: none; margin: 4px auto 0; font-size: 1rem; }
+#cinema-exit { position: fixed; z-index: 8; right: 10px; bottom: 10px; padding: 6px 12px; font-size: .8rem; background: #000c; opacity: .7; }

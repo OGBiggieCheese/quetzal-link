@@ -44,5 +44,5 @@ export function winnerText({ scores }) {
   const winners = scores.filter((s) => s.points === best);
   if (!best) return { title: 'Empate', detail: 'Nadie sumó puntos' };
   if (winners.length > 1) return { title: 'Empate', detail: `${winners.map((w) => w.name).join(' y ')} · ${best} puntos` };
-  return { title: `🏆 ¡Ganó ${winners[0].name}!`, detail: `${winners[0].captures} atrapados · ${winners[0].levels} niveles · ${best} puntos` };
+  return { title: `¡Ganó ${winners[0].name}!`, detail: `${winners[0].captures} atrapados · ${winners[0].levels} niveles · ${best} puntos` };
 }
