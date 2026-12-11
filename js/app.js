@@ -1049,9 +1049,22 @@ const casinoData = {
   sound: (kind) => audio.jingle(kind),
   names: () => names,
   mySeat: () => mySeat,
+  team: () => teams[mySeat]?.team,
 };
 initCasino(casinoData);
 $('casino-open').onclick = () => toggleWindow('casino', () => openCasino(casinoData));
+
+// El sacrificado va al cementerio y se anima como una muerte de fantasma.
+function showSacrifice({ seat, mon, amount }) {
+  const image = faceOf(mon, { full: true });
+  addGrave({ key: `${names[seat]}:${mon.id}`, who: names[seat], name: mon.name, level: mon.level, place: 'Casino', image });
+  faintCard($('main-screen'), {
+    image,
+    type: 7,
+    title: `${mon.name} fue sacrificado`,
+    detail: [seat !== mySeat && names[seat], `Nv ${mon.level}`, `por ${money(amount)}`].filter(Boolean).join(' · '),
+  }, seat === mySeat || seat === watching);
+}
 
 // Un reto de moneda se avisa aunque el casino esté cerrado.
 function alertDuel(duels) {
@@ -1167,6 +1180,7 @@ const ui = {
     // Quien no tiene el casino abierto se entera de las carreras por el chat.
     casinoNews(news);
     if (news.game === 'duels') alertDuel(news.duels);
+    if (news.game === 'sacrificed') showSacrifice(news);
   },
   // Lo da el anfitrión y se entera toda la sala, cada uno sobre su juego.
   paid({ seat, amount, all }) {

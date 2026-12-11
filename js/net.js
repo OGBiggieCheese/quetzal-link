@@ -79,8 +79,10 @@ export function makeRecord(keys, speedIndex, cable, resync, trade, money) {
   // Dinero que sube o baja: de quién y cuánto.
   // Con el bit alto es un Pokémon comprado: especie y nivel en vez de cantidad.
   if (money) {
-    record[11] = (money.mon ? 0x80 : 0) | (1 + money.seat);
-    view.setInt32(12, money.mon ? money.mon.species | (money.mon.level << 16) : money.delta, true);
+    // Con el siguiente bit es un sacrificio: el puesto va en el byte alto.
+    const kill = money.kill !== undefined;
+    record[11] = (money.mon ? 0x80 : kill ? 0x40 : 0) | (1 + money.seat);
+    view.setInt32(12, money.mon ? money.mon.species | (money.mon.level << 16) : kill ? money.delta | (money.kill << 24) : money.delta, true);
   }
   return record;
 }
@@ -105,7 +107,9 @@ export function readRecord(record, count) {
     trade: readTrade(record[9], record[10]),
     money: !record[11] ? null : record[11] & 0x80
       ? { seat: (record[11] & 0x7f) - 1, mon: { species: view.getUint16(12, true), level: record[14] } }
-      : { seat: record[11] - 1, delta: view.getInt32(12, true) },
+      : record[11] & 0x40
+        ? { seat: (record[11] & 0x3f) - 1, delta: view.getUint32(12, true) & 0xffffff, kill: record[15] }
+        : { seat: record[11] - 1, delta: view.getInt32(12, true) },
     cable: flags & CABLE_CHANGE ? Array.from({ length: count }, (_, i) => (flags >> i) & 1) : null,
   };
 }

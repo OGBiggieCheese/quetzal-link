@@ -8,6 +8,8 @@ const REDS = [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]
 export const RACE_BETS_MS = 15000;
 export const RACE_RUN_MS = 5200;
 export const RACE_PAYS = 4;
+export const DOOM_MIN = 500000;
+export const DOOM_MAX = 1000000;
 export const POKE_PRICE = 50000;
 export const POKE_SPIN_MS = 3000;
 export const POKE_LAST = 898; // 1.ª a 8.ª generación; de la 899 en adelante van las megas
@@ -124,6 +126,8 @@ let rival = null;  // a quién voy a retar
 let flip = null;   // último duelo en el que jugué
 let fights = [];   // combates en los que se puede apostar o se apostó
 let prize = null;  // último Pokémon que me tocó
+let victim = null; // último Pokémon que sacrifiqué
+let armed = 0;     // hasta cuándo vale el segundo toque del sacrificio
 let message = '';
 
 const dialog = () => document.getElementById('casino');
@@ -154,11 +158,11 @@ function draw() {
   chips.append(...BETS.map((v) => button(short(v), () => { bet = v; draw(); }, v === bet)));
   const stage = el('div', `stage ${tab}`);
   const controls = el('div', 'play');
-  ({ slots: drawSlots, roulette: drawRoulette, race: drawRace, cards: drawCards, duel: drawDuel, fights: drawFights, poke: drawPoke })[tab](stage, controls);
+  ({ slots: drawSlots, roulette: drawRoulette, race: drawRace, cards: drawCards, duel: drawDuel, fights: drawFights, poke: drawPoke, doom: drawDoom })[tab](stage, controls);
   const result = el('p', '', message);
   result.id = 'casino-result';
   // Con una mano a medias la apuesta ya está puesta.
-  const betting = tab === 'poke' || (tab === 'cards' && hand && !hand.done) ? [] : [el('p', 'hint', 'Apuesta'), chips];
+  const betting = tab === 'poke' || tab === 'doom' || (tab === 'cards' && hand && !hand.done) ? [] : [el('p', 'hint', 'Apuesta'), chips];
   body().replaceChildren(stage, ...betting, controls, result);
   showBalance();
   // Que las teclas del juego no pulsen un botón sin querer.
@@ -359,6 +363,48 @@ async function animatePoke(news) {
   showBalance();
 }
 
+// ---- Sacrificio ----
+
+function drawDoom(stage, controls) {
+  const box = el('div', `altar${victim ? ' dead' : ''}`);
+  box.append(victim ? picture(victim.dex) : el('span', '', '☠'));
+  stage.append(box);
+  // Es para siempre: hace falta tocar dos veces.
+  const sure = Date.now() < armed;
+  controls.append(go(sure ? '¿Seguro? Toca otra vez' : 'Sacrificar un Pokémon', () => {
+    if (spinning) return;
+    if (Date.now() < armed) {
+      armed = 0;
+      data.send({ game: 'doom' });
+    } else {
+      armed = Date.now() + 3000;
+      setTimeout(() => { if (tab === 'doom' && dialog().open && !spinning) draw(); }, 3100);
+    }
+    draw();
+  }), el('span', 'hint', `Uno de tu equipo, al azar, muere para siempre. Cobras entre ${money(DOOM_MIN)} y ${money(DOOM_MAX)}.`));
+}
+
+async function animateDoom(news) {
+  tab = 'doom';
+  victim = null;
+  message = '';
+  if (dialog().open) draw();
+  spinning = true;
+  say('Eligiendo…');
+  const box = body().querySelector('.altar');
+  const team = data.team() || [];
+  for (let t = 0; box && team.length && t <= 20; t++) {
+    box.replaceChildren(picture(team[t % team.length].dex));
+    await wait(70 + t * t * 0.45);
+  }
+  spinning = false;
+  victim = news.mon;
+  message = `Adiós, ${news.mon.name}… Cobras ${money(news.amount)}`;
+  if (dialog().open) draw();
+  say(message, false);
+  data.sound('ko');
+}
+
 const countdown = () => `Cierra en ${Math.max(0, Math.ceil((race.until - Date.now()) / 1000))} s · el ganador paga ×${RACE_PAYS}`;
 
 function tickCountdown() {
@@ -441,6 +487,7 @@ export function casinoNews(news) {
     duels = news.duels.map((d) => ({ ...d, until: Date.now() + d.left }));
     redraw('duel');
   } else if (news.game === 'poke') animatePoke(news);
+  else if (news.game === 'doom') animateDoom(news);
   else if (news.game === 'flip') animateFlip(news);
   else if (news.game === 'fights') {
     fights = news.fights.map((f) => ({ ...f, until: Date.now() + f.left }));
@@ -503,5 +550,7 @@ export function resetCasino() {
   duels = [];
   fights = [];
   prize = null;
+  victim = null;
+  armed = 0;
   message = '';
 }

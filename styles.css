@@ -492,8 +492,14 @@ figcaption { font-size: .8rem; color: #888; }
 #casino-result { min-height: 1.4em; font-size: 1.1rem; }
 #casino-result.won { color: #ffd54a; }
 #casino-result.lost { color: #ff6b6b; }
-#casino .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-#casino .tabs [data-game="poke"] { grid-column: 1 / -1; border-color: #ffd54a; color: #ffd54a; }
+#casino .tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+#casino .tabs button { grid-column: span 2; }
+#casino .tabs [data-game="poke"] { grid-column: span 3; border-color: #ffd54a; color: #ffd54a; }
+#casino .tabs [data-game="doom"] { grid-column: span 3; border-color: #ff6b6b; color: #ff6b6b; }
+#casino .altar { display: grid; place-items: center; width: 110px; height: 110px; margin: 0 auto; border: 3px solid #ff6b6b; border-radius: 50% 50% 12px 12px; background: radial-gradient(#4a0d0d, #000 75%); color: #ff6b6b; font-size: 3rem; }
+#casino .altar img { width: 90px; height: 90px; object-fit: contain; image-rendering: pixelated; }
+#casino .altar.dead img { animation: altar-die 1.4s ease-in forwards; }
+@keyframes altar-die { from { filter: none; } to { filter: grayscale(1) brightness(.6); transform: translateY(-8px) rotate(12deg); opacity: .55; } }
 #casino .capsule { display: grid; place-items: center; width: 110px; height: 110px; margin: 0 auto; border: 3px solid #ffd54a; border-radius: 50%; background: linear-gradient(#b3261e 0 47%, #000 47% 53%, #eee 53%); font-size: 3rem; font-weight: 700; }
 #casino .capsule img { width: 90px; height: 90px; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(0 0 3px #000); }
 #casino .capsule.won { animation: capsule-won .6s ease-out; box-shadow: 0 0 24px #ffd54a; }
@@ -759,8 +765,11 @@ figcaption { font-size: .8rem; color: #888; }
 #emotes .emote-hint { padding: 0 12px; }
 @media (pointer: coarse) and (orientation: landscape) {
   #casino .wheel { width: 52px; height: 52px; margin-block: 0; font-size: 1.2rem; }
-  #casino .tabs { grid-template-columns: repeat(7, 1fr); }
-  #casino .tabs [data-game="poke"] { grid-column: auto; white-space: nowrap; text-overflow: ellipsis; }
+  #casino .tabs { grid-template-columns: repeat(8, 1fr); }
+  #casino .tabs button, #casino .tabs [data-game="poke"], #casino .tabs [data-game="doom"] { grid-column: auto; }
+  #casino .tabs button { white-space: nowrap; text-overflow: ellipsis; }
+  #casino .altar { width: 60px; height: 60px; font-size: 1.5rem; }
+  #casino .altar img { width: 50px; height: 50px; }
   #casino .capsule { width: 60px; height: 60px; font-size: 1.5rem; }
   #casino .capsule img { width: 50px; height: 50px; }
   #casino .tabs button { padding-inline: 2px; font-size: .7rem; overflow: hidden; }

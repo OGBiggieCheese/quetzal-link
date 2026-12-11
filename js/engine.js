@@ -1,7 +1,7 @@
 // Envoltorio del motor WASM: de 1 a 4 consolas unidas por un cable virtual.
 // Todos los equipos de una sala necesitan la misma: se sube con cada cambio que
 // afecte a la emulación o a los mensajes.
-export const PROTOCOL = 8;
+export const PROTOCOL = 9;
 export const FPS = 59.7275;
 export const WIDTH = 240;
 export const HEIGHT = 160;
