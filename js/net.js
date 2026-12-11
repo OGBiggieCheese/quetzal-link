@@ -77,9 +77,10 @@ export function makeRecord(keys, speedIndex, cable, resync, trade, money) {
     }
   }
   // Dinero que sube o baja: de quién y cuánto.
+  // Con el bit alto es un Pokémon comprado: especie y nivel en vez de cantidad.
   if (money) {
-    record[11] = 1 + money.seat;
-    view.setInt32(12, money.delta, true);
+    record[11] = (money.mon ? 0x80 : 0) | (1 + money.seat);
+    view.setInt32(12, money.mon ? money.mon.species | (money.mon.level << 16) : money.delta, true);
   }
   return record;
 }
@@ -102,7 +103,9 @@ export function readRecord(record, count) {
     speed: SPEEDS[(flags >> 5) & 3] || 1,
     resync: Boolean(flags & RESYNC),
     trade: readTrade(record[9], record[10]),
-    money: record[11] ? { seat: record[11] - 1, delta: view.getInt32(12, true) } : null,
+    money: !record[11] ? null : record[11] & 0x80
+      ? { seat: (record[11] & 0x7f) - 1, mon: { species: view.getUint16(12, true), level: record[14] } }
+      : { seat: record[11] - 1, delta: view.getInt32(12, true) },
     cable: flags & CABLE_CHANGE ? Array.from({ length: count }, (_, i) => (flags >> i) & 1) : null,
   };
 }

@@ -205,7 +205,10 @@ export function createTeamReader(rom) {
   const species = (id) => decode(rom.subarray(table + id * NAME_SIZE, table + (id + 1) * NAME_SIZE));
   const types = findTypeTable(rom);
 
-  return function read(wram, iwram) {
+  read.species = species;
+  return read;
+
+  function read(wram, iwram) {
     const count = wram[PARTY_COUNT];
     if (count < 1 || count > 6) return null;
     const view = new DataView(wram.buffer, wram.byteOffset + PARTY, count * MON_SIZE);
@@ -223,6 +226,6 @@ export function createTeamReader(rom) {
       team.push({ id: view.getUint32(base, true), dex: id, name: nick || kind, species: kind, level, hp, max });
     }
     const battle = (iwram[IN_BATTLE] & 2) !== 0;
-    return { team, battle, foe: battle ? readFoe(rom, types, wram, species) : null, place: placeName(rom, wram[SECTION]),caught: wram[BATTLE_OUTCOME] === CAUGHT, trainer: readTrainer(wram, iwram), rare: battle ? [] : findRare(wram, iwram, species) };
-  };
+    return { team, battle, foe: battle ? readFoe(rom, types, wram, species) : null, place: placeName(rom, wram[SECTION]),caught: wram[BATTLE_OUTCOME] === CAUGHT, outcome: wram[BATTLE_OUTCOME], trainer: readTrainer(wram, iwram), rare: battle ? [] : findRare(wram, iwram, species) };
+  }
 }

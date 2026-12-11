@@ -14,7 +14,7 @@ import { coinRain, winnerCard, moneyNotice } from './effects.js';
 import { faintCard, wipeCard, typeName } from './faint.js';
 import { MONEY_AMOUNTS } from './trade.js';
 import { clock, winnerText } from './challenge.js';
-import { openCasino, casinoNews, showBalance, resetCasino } from './casino.js';
+import { openCasino, casinoNews, showBalance, resetCasino, initCasino, canBetOn } from './casino.js';
 import { createTeamReader } from './team.js';
 import { initInput, PAD_BUTTONS, configurePad, listenPad, savePad, readDpad, dpadSends, setDpadEmotes } from './input.js';
 import { HostRoom, GuestRoom } from './room.js';
@@ -662,9 +662,17 @@ function alertBattle(seat) {
     toast.timer = setTimeout(() => { if (teams[seat]?.battle) alertBattle(seat); }, 500);
     return;
   }
-  toast.replaceChildren(icon('sword'), ` ${names[seat]} en combate · ver`);
+  const bettable = mySeat >= 0 && canBetOn(seat);
+  toast.replaceChildren(icon('sword'), ` ${names[seat]} en combate · ${bettable ? 'ver y apostar' : 'ver'}`);
   toast.hidden = false;
-  toast.onclick = () => { watch(seat); toast.hidden = true; };
+  toast.onclick = () => {
+    watch(seat);
+    toast.hidden = true;
+    if (bettable && canBetOn(seat)) {
+      if (!$('casino').open) $('casino-open').click();
+      openCasino(casinoData, 'fights');
+    }
+  };
   toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
 }
 
@@ -1042,7 +1050,24 @@ const casinoData = {
   names: () => names,
   mySeat: () => mySeat,
 };
+initCasino(casinoData);
 $('casino-open').onclick = () => toggleWindow('casino', () => openCasino(casinoData));
+
+// Un reto de moneda se avisa aunque el casino esté cerrado.
+function alertDuel(duels) {
+  const toast = $('duel-toast');
+  const duel = duels.find((d) => d.to === mySeat);
+  toast.hidden = !duel;
+  clearTimeout(toast.timer);
+  if (!duel) return;
+  toast.textContent = `${names[duel.from]} te reta a cara o cruz por ${money(duel.bet)} · ver`;
+  toast.onclick = () => {
+    toast.hidden = true;
+    if (!$('casino').open) $('casino-open').click();
+    openCasino(casinoData, 'duel');
+  };
+  toast.timer = setTimeout(() => { toast.hidden = true; }, duel.left);
+}
 
 // ---- Cable ----
 
@@ -1115,6 +1140,7 @@ const ui = {
     teams = [];
     showChallenge(null);
     resetCasino();
+    $('duel-toast').hidden = true;
     $('casino').close();
     $('trade').close();
     startTally(room.code);
@@ -1140,6 +1166,7 @@ const ui = {
   casino(news) {
     // Quien no tiene el casino abierto se entera de las carreras por el chat.
     casinoNews(news);
+    if (news.game === 'duels') alertDuel(news.duels);
   },
   // Lo da el anfitrión y se entera toda la sala, cada uno sobre su juego.
   paid({ seat, amount, all }) {

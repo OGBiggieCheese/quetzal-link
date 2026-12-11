@@ -13,8 +13,8 @@ import { sameBytes, isBlank, fingerprint, saveNumber } from './store.js';
 import * as net from './net.js';
 import { createTeamReader } from './team.js';
 import { createChallenge } from './challenge.js';
-import { BETS, spinSlots, spinRoulette, rouletteChoice, newRacers, RACE_BETS_MS, RACE_RUN_MS, RACE_PAYS } from './casino.js';
-import { findSlot, checkTrade, swapMons, checkGift, giftMon, checkMoney, addMoney, MONEY_AMOUNTS } from './trade.js';
+import { BETS, spinSlots, spinRoulette, rouletteChoice, newRacers, RACE_BETS_MS, RACE_RUN_MS, RACE_PAYS, dealHand, playHand, handView, DUEL_MS, FIGHT_BETS_MS, FIGHT_PAYS, fightResult, POKE_PRICE, POKE_SPIN_MS, POKE_LAST } from './casino.js';
+import { findSlot, checkTrade, swapMons, checkGift, giftMon, checkMoney, addMoney, MONEY_AMOUNTS, giveMon, giveResult } from './trade.js';
 
 const PREFIX = 'quetzal-link-2-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -146,7 +146,10 @@ class Room {
     }
     if (cable) this.engine.setCable(cable);
     if (trade) (trade.gift ? giftMon : swapMons)(this.engine, trade.a, trade.b);
-    if (money) addMoney(this.engine, money.seat, money.delta);
+    if (money) {
+      addMoney(this.engine, money.seat, money.mon ? -POKE_PRICE : money.delta);
+      if (money.mon) giveMon(this.engine, money.seat, money.mon);
+    }
     const before = performance.now();
     this.engine.runFrame(keys);
     const took = performance.now() - before;
@@ -836,6 +839,7 @@ export class HostRoom extends Room {
     const text = JSON.stringify(teams);
     if (text === this.teamsSent) return;
     this.teamsSent = text;
+    this.trackFights(teams); // antes que los equipos: el aviso de combate ya sabe si se puede apostar
     this.broadcast({ t: 'teams', teams });
     this.ui.teams(teams);
   }
@@ -1045,9 +1049,10 @@ export class HostRoom extends Room {
   }
 
   takeMoney() {
-    const at = this.moneyQueue?.findIndex((m) => !checkMoney(this.engine, m.seat, ''));
+    const at = this.moneyQueue?.findIndex((m) => !(m.after > Date.now()) && !checkMoney(this.engine, m.seat, ''));
     if (at === undefined || at < 0) return null;
     const [change] = this.moneyQueue.splice(at, 1);
+    if (change.mon) setTimeout(() => this.afterGive(change), 500);
     if (change.gift) {
       const target = change.seat === 0 ? 'se dio' : `le dio a ${this.names[change.seat]}`;
       this.say('Sala', `:crown: ${this.names[0]} ${target} ₽ ${change.delta.toLocaleString('es')}`);
@@ -1075,9 +1080,14 @@ export class HostRoom extends Room {
     this.onBet(0, request);
   }
 
-  onBet(seat, { game, bet, choice, lane } = {}) {
+  onBet(seat, request = {}) {
+    const { game, bet, choice, lane } = request || {};
     if (!this.started) return;
     const fail = (error) => this.tellCasino(seat, { error });
+    if (game === 'poke') { this.onPokeSpin(seat); return; }
+    if (game === 'cards') { this.onCards(seat, request); return; }
+    if (game === 'duel') { this.onDuel(seat, request); return; }
+    if (game === 'fight') { this.onFightBet(seat, request); return; }
     // Abrir una carrera no cuesta nada.
     if (game === 'race' && lane === undefined) {
       if (!this.race) this.openRace();
@@ -1107,6 +1117,163 @@ export class HostRoom extends Room {
     if (net) this.pay(seat, net);
     this.tellCasino(seat, { game, bet, ...result });
     if (result.pays >= 12) setTimeout(() => this.say('Casino', `:casino: ¡${this.names[seat]} ganó ₽ ${net.toLocaleString('es')}!`), 2800);
+  }
+
+  // Por qué ese jugador no puede apostar esa cantidad ahora ('' si puede).
+  cannotBet(seat, bet) {
+    const reason = checkMoney(this.engine, seat, this.names[seat]);
+    if (reason) return reason;
+    const funds = this.funds(seat);
+    return funds === undefined || funds < bet ? `A ${this.names[seat]} no le alcanza el dinero` : '';
+  }
+
+  tellAll(news) {
+    this.broadcast({ t: 'casino', news });
+    this.ui.casino(news);
+  }
+
+  // Ruleta Pokémon: se sortea ya y se entrega cuando termina de girar.
+  onPokeSpin(seat) {
+    const species = this.readTeam?.species;
+    if (!species || (this.busyUntil ||= [])[seat] > Date.now()) return;
+    const reason = this.cannotBet(seat, POKE_PRICE);
+    if (reason) { this.tellCasino(seat, { error: reason }); return; }
+    const team = this.readTeam(this.engine.wram(seat), this.engine.iwram(seat))?.team;
+    if (!team) return;
+    let id, name;
+    do {
+      id = 1 + Math.floor(Math.random() * POKE_LAST);
+      name = species(id);
+    } while (!name || name.startsWith('?'));
+    const level = Math.max(5, Math.round(team.reduce((t, m) => t + m.level, 0) / team.length));
+    this.busyUntil[seat] = Date.now() + POKE_SPIN_MS + 1000;
+    (this.moneyQueue ||= []).push({ seat, delta: -POKE_PRICE, gift: '', mon: { species: id, level, name }, after: Date.now() + POKE_SPIN_MS });
+    this.tellCasino(seat, { game: 'poke', species: id, name, level });
+  }
+
+  // El juego dice dónde dejó el Pokémon; si no había sitio, se devuelve el dinero.
+  afterGive({ seat, mon }) {
+    if (this.closed) return;
+    const where = giveResult(this.engine, seat);
+    if (where === 0 || where === 1) {
+      this.say('Casino', `:casino: ${this.names[seat]} sacó un ${mon.name} (nivel ${mon.level}) en la ruleta${where ? ': está en la caja del PC' : ''}`);
+    } else {
+      this.pay(seat, POKE_PRICE);
+      this.say('Casino', `No había sitio para el ${mon.name} de ${this.names[seat]}: se devuelve el dinero.`);
+    }
+  }
+
+  // Blackjack: la apuesta se cobra al repartir y el premio, al terminar.
+  onCards(seat, { action, bet }) {
+    const hands = (this.hands ||= []);
+    let hand = hands[seat];
+    const open = hand && !hand.done;
+    if (action === 'deal') {
+      if (!open) {
+        if (!BETS.includes(bet)) return;
+        const reason = this.cannotBet(seat, bet);
+        if (reason) { this.tellCasino(seat, { error: reason }); return; }
+        this.pay(seat, -bet);
+        hand = hands[seat] = dealHand(bet);
+        if (hand.done && hand.pays) this.pay(seat, Math.round(hand.bet * hand.pays));
+      }
+    } else {
+      if (!open || !['hit', 'stand', 'double'].includes(action)) return;
+      if (action === 'double') {
+        if (hand.player.length !== 2) return;
+        const funds = this.funds(seat);
+        if (funds === undefined || funds < hand.bet) { this.tellCasino(seat, { error: 'No te alcanza para doblar' }); return; }
+        this.pay(seat, -hand.bet);
+      }
+      playHand(hand, action);
+      if (hand.done && hand.pays) this.pay(seat, Math.round(hand.bet * hand.pays));
+    }
+    this.tellCasino(seat, { game: 'cards', hand: handView(hand) });
+  }
+
+  // Duelo de moneda: uno reta, el otro acepta y la moneda decide.
+  onDuel(seat, { action, to, bet, id }) {
+    this.duels ||= [];
+    const fail = (error) => this.tellCasino(seat, { error });
+    if (action === 'challenge') {
+      const rival = to === 0 ? this : this.guests[to - 1];
+      if (!BETS.includes(bet) || to === seat || !this.names[to] || !rival || rival.gone || this.duels.some((d) => d.from === seat)) return;
+      const reason = this.cannotBet(seat, bet);
+      if (reason) { fail(reason); return; }
+      const duel = { id: (this.duelCount = (this.duelCount || 0) + 1), from: seat, to, bet, until: Date.now() + DUEL_MS };
+      this.duels.push(duel);
+      this.say('Casino', `:casino: ${this.names[seat]} reta a ${this.names[to]} a cara o cruz por ₽ ${bet.toLocaleString('es')}`);
+      this.publishDuels();
+      setTimeout(() => this.dropDuel(duel), DUEL_MS);
+      return;
+    }
+    const duel = this.duels.find((d) => d.id === id);
+    if (!duel || (seat !== duel.from && seat !== duel.to)) return;
+    if (action === 'drop') this.dropDuel(duel);
+    else if (action === 'accept' && seat === duel.to) {
+      const reason = this.cannotBet(duel.to, duel.bet) || this.cannotBet(duel.from, duel.bet);
+      if (reason) { fail(reason); return; }
+      const winner = Math.random() < 0.5 ? duel.from : duel.to;
+      const loser = winner === duel.from ? duel.to : duel.from;
+      this.pay(winner, duel.bet);
+      this.pay(loser, -duel.bet);
+      this.dropDuel(duel);
+      this.tellAll({ game: 'flip', from: duel.from, to: duel.to, bet: duel.bet, winner });
+      setTimeout(() => this.say('Casino', `:casino: ${this.names[winner]} le ganó ₽ ${duel.bet.toLocaleString('es')} a ${this.names[loser]}`), 2200);
+    }
+  }
+
+  dropDuel(duel) {
+    if (this.closed || !this.duels.includes(duel)) return;
+    this.duels = this.duels.filter((d) => d !== duel);
+    this.publishDuels();
+  }
+
+  publishDuels() {
+    this.tellAll({ game: 'duels', duels: this.duels.map(({ id, from, to, bet, until }) => ({ id, from, to, bet, left: Math.max(0, until - Date.now()) })) });
+  }
+
+  // Combates: al empezar uno se abren las apuestas; al terminar, se paga.
+  trackFights(teams) {
+    this.fights ||= new Map();
+    this.fighting ||= [];
+    teams.forEach((team, seat) => {
+      if (!team) return;
+      const fight = this.fights.get(seat);
+      if (team.battle && this.fighting[seat] === false && this.engine.count > 1) {
+        this.fights.set(seat, { seat, bets: [], until: Date.now() + FIGHT_BETS_MS });
+        this.publishFights();
+      } else if (!team.battle && fight) {
+        this.fights.delete(seat);
+        const result = fightResult(team.outcome);
+        for (const b of fight.bets) {
+          if (!result) this.pay(b.seat, b.bet);
+          else if (b.pick === result) this.pay(b.seat, Math.round(b.bet * FIGHT_PAYS[result]));
+        }
+        const winners = fight.bets.filter((b) => b.pick === result).map((b) => this.names[b.seat]);
+        if (fight.bets.length && result) {
+          this.say('Casino', `:flag: ${this.names[seat]} ${result === 'win' ? 'ganó' : 'perdió'} el combate. ${winners.length ? `Aciertan: ${winners.join(', ')}` : 'Nadie acertó'}`);
+        }
+        this.publishFights({ seat, result, bets: fight.bets });
+      }
+      this.fighting[seat] = team.battle;
+    });
+  }
+
+  onFightBet(seat, { on, pick, bet }) {
+    const fight = this.fights?.get(on);
+    if (!fight || on === seat || !BETS.includes(bet) || !Object.hasOwn(FIGHT_PAYS, pick)) return;
+    if (Date.now() > fight.until || fight.bets.some((b) => b.seat === seat)) return;
+    const reason = this.cannotBet(seat, bet);
+    if (reason) { this.tellCasino(seat, { error: reason }); return; }
+    this.pay(seat, -bet);
+    fight.bets.push({ seat, pick, bet });
+    this.publishFights();
+  }
+
+  publishFights(ended) {
+    const fights = [...this.fights.values()].map(({ seat, bets, until }) => ({ seat, bets, left: Math.max(0, until - Date.now()) }));
+    this.tellAll({ game: 'fights', fights, ended });
   }
 
   publishRace() {
