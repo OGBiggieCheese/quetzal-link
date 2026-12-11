@@ -197,3 +197,42 @@ function runInGame(engine, { seat, slot }, partner) {
   const entry = 0x02000000 + HELPER + 1;
   engine.iwram(seat).set([entry & 0xff, (entry >> 8) & 0xff, (entry >> 16) & 0xff, entry >>> 24], CALLBACK);
 }
+
+// ---- Regalar un Pokémon nuevo, con la función que usa el propio juego ----
+
+const SCRIPT_GIVE_MON = 0x08164eb9; // crea el Pokémon y lo pone en el equipo o la caja
+const GIVE_RESULT = HELPER + 0x80;  // aquí deja dónde fue: 0 equipo, 1 caja, 2 sin sitio
+
+function giveCode(species, level) {
+  const literals = [species, SCRIPT_GIVE_MON, 0x02000000 + GIVE_RESULT, GAME.overworld, GAME.setCallback];
+  const code = [
+    0xb510, 0xb082,                 // push {r4, lr}; sub sp, #8
+    0x20ff, 0x9000, 0x2000, 0x9001, // parámetros en la pila: 255 y 0
+    0, 0x2100 | level, 0x2200, 0x2300, 0, 0, 0, // r0-r3 y llamada
+    0, 0x7008,                      // guarda el resultado
+    0, 0, 0, 0,                     // volver al mapa
+    0xb002, 0xbc10, 0xbc01, 0x4700, // salir
+    0x4720,                         // bx r4 (trampolín)
+  ];
+  const veneer = code.length - 1;
+  const load = (at, reg, n) => { code[at] = 0x4800 | (reg << 8) | ((code.length * 2 + n * 4 - ((at * 2 + 4) & ~3)) / 4); };
+  const call = (at) => {
+    const offset = (veneer - at - 2) * 2;
+    code[at] = 0xf000 | ((offset >> 12) & 0x7ff);
+    code[at + 1] = 0xf800 | ((offset >> 1) & 0x7ff);
+  };
+  load(6, 0, 0); load(10, 4, 1); call(11);
+  load(13, 1, 2);
+  load(15, 0, 3); load(16, 4, 4); call(17);
+  return Uint8Array.from([...code, ...literals.flatMap((v) => [v & 0xffff, v >>> 16])].flatMap((w) => [w & 0xff, w >> 8]));
+}
+
+// Solo se llama con el jugador caminando por el mapa.
+export function giveMon(engine, seat, { species, level }) {
+  engine.wram(seat).set(giveCode(species, level), HELPER);
+  engine.wram(seat)[GIVE_RESULT] = 0xff;
+  const entry = 0x02000000 + HELPER + 1;
+  engine.iwram(seat).set([entry & 0xff, (entry >> 8) & 0xff, (entry >> 16) & 0xff, entry >>> 24], CALLBACK);
+}
+
+export const giveResult = (engine, seat) => engine.wram(seat)[GIVE_RESULT];
