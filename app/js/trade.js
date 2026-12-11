@@ -73,18 +73,31 @@ export function checkGift(engine, a, b) {
   return '';
 }
 
+// ---- Sacrificio: un Pokémon desaparece del equipo para siempre ----
+
+// Puestos que se pueden quitar: sin carta y dejando a otro en pie.
+export function sacrificable(engine, seat) {
+  const slots = Array.from({ length: partyCount(engine, seat) }, (_, i) => i);
+  return slots.filter((slot) => slotBytes(engine, seat, slot)[MAIL] === 0xff
+    && slots.some((i) => i !== slot && alive(slotBytes(engine, seat, i))));
+}
+
+// Los de detrás suben un puesto y el último queda vacío.
+export function removeMon(engine, seat, slot) {
+  const count = partyCount(engine, seat);
+  engine.wram(seat).copyWithin(PARTY + slot * MON_SIZE, PARTY + (slot + 1) * MON_SIZE, PARTY + count * MON_SIZE);
+  const last = slotBytes(engine, seat, count - 1);
+  last.fill(0);
+  last[MAIL] = 0xff;
+  engine.wram(seat)[PARTY_COUNT] = count - 1;
+}
+
 export function giftMon(engine, a, b) {
-  const given = partyCount(engine, a.seat);
   const slot = partyCount(engine, b.seat);
   const mon = slotBytes(engine, a.seat, a.slot).slice();
   slotBytes(engine, b.seat, slot).set(mon);
   engine.wram(b.seat)[PARTY_COUNT] = slot + 1;
-  // Quien dona: los de detrás suben un puesto y el último queda vacío.
-  engine.wram(a.seat).copyWithin(PARTY + a.slot * MON_SIZE, PARTY + (a.slot + 1) * MON_SIZE, PARTY + given * MON_SIZE);
-  const last = slotBytes(engine, a.seat, given - 1);
-  last.fill(0);
-  last[MAIL] = 0xff;
-  engine.wram(a.seat)[PARTY_COUNT] = given - 1;
+  removeMon(engine, a.seat, a.slot);
   runInGame(engine, { seat: b.seat, slot }, 0);
 }
 

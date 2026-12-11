@@ -13,8 +13,8 @@ import { sameBytes, isBlank, fingerprint, saveNumber } from './store.js';
 import * as net from './net.js';
 import { createTeamReader } from './team.js';
 import { createChallenge } from './challenge.js';
-import { BETS, spinSlots, spinRoulette, rouletteChoice, newRacers, RACE_BETS_MS, RACE_RUN_MS, RACE_PAYS, dealHand, playHand, handView, DUEL_MS, FIGHT_BETS_MS, FIGHT_PAYS, fightResult, POKE_PRICE, POKE_SPIN_MS, POKE_LAST } from './casino.js';
-import { findSlot, checkTrade, swapMons, checkGift, giftMon, checkMoney, addMoney, MONEY_AMOUNTS, giveMon, giveResult } from './trade.js';
+import { BETS, spinSlots, spinRoulette, rouletteChoice, newRacers, RACE_BETS_MS, RACE_RUN_MS, RACE_PAYS, dealHand, playHand, handView, DUEL_MS, FIGHT_BETS_MS, FIGHT_PAYS, fightResult, POKE_PRICE, POKE_SPIN_MS, POKE_LAST, DOOM_MIN, DOOM_MAX } from './casino.js';
+import { findSlot, checkTrade, swapMons, checkGift, giftMon, checkMoney, addMoney, MONEY_AMOUNTS, giveMon, giveResult, sacrificable, removeMon } from './trade.js';
 
 const PREFIX = 'quetzal-link-2-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -147,6 +147,7 @@ class Room {
     if (cable) this.engine.setCable(cable);
     if (trade) (trade.gift ? giftMon : swapMons)(this.engine, trade.a, trade.b);
     if (money) {
+      if (money.kill !== undefined) removeMon(this.engine, money.seat, money.kill);
       addMoney(this.engine, money.seat, money.mon ? -POKE_PRICE : money.delta);
       if (money.mon) giveMon(this.engine, money.seat, money.mon);
     }
@@ -1053,6 +1054,16 @@ export class HostRoom extends Room {
     if (at === undefined || at < 0) return null;
     const [change] = this.moneyQueue.splice(at, 1);
     if (change.mon) setTimeout(() => this.afterGive(change), 500);
+    if (change.victim) {
+      // Puede haberse movido en el equipo mientras giraba.
+      const slot = findSlot(this.engine, change.seat, change.victim.id);
+      if (!sacrificable(this.engine, change.seat).includes(slot)) {
+        this.say('Casino', `El sacrificio de ${this.names[change.seat]} se canceló: su equipo cambió.`);
+        return null;
+      }
+      change.kill = slot;
+      setTimeout(() => this.afterSacrifice(change), 300);
+    }
     if (change.gift) {
       const target = change.seat === 0 ? 'se dio' : `le dio a ${this.names[change.seat]}`;
       this.say('Sala', `:crown: ${this.names[0]} ${target} ₽ ${change.delta.toLocaleString('es')}`);
@@ -1085,6 +1096,7 @@ export class HostRoom extends Room {
     if (!this.started) return;
     const fail = (error) => this.tellCasino(seat, { error });
     if (game === 'poke') { this.onPokeSpin(seat); return; }
+    if (game === 'doom') { this.onSacrifice(seat); return; }
     if (game === 'cards') { this.onCards(seat, request); return; }
     if (game === 'duel') { this.onDuel(seat, request); return; }
     if (game === 'fight') { this.onFightBet(seat, request); return; }
@@ -1161,6 +1173,29 @@ export class HostRoom extends Room {
       this.pay(seat, POKE_PRICE);
       this.say('Casino', `No había sitio para el ${mon.name} de ${this.names[seat]}: se devuelve el dinero.`);
     }
+  }
+
+  // Sacrificio: se elige uno al azar y, cuando termina de girar, desaparece.
+  onSacrifice(seat) {
+    if ((this.busyUntil ||= [])[seat] > Date.now() || this.moneyQueue?.some((m) => m.seat === seat && m.victim)) return;
+    const fail = (error) => this.tellCasino(seat, { error });
+    const reason = checkMoney(this.engine, seat, this.names[seat]);
+    if (reason) { fail(reason); return; }
+    const team = this.readTeam?.(this.engine.wram(seat), this.engine.iwram(seat))?.team;
+    const options = team ? sacrificable(this.engine, seat).filter((slot) => team[slot]) : [];
+    if (!options.length) { fail('Necesitas al menos otro Pokémon en pie'); return; }
+    const mon = team[options[Math.floor(Math.random() * options.length)]];
+    const amount = Math.round((DOOM_MIN + Math.random() * (DOOM_MAX - DOOM_MIN)) / 1000) * 1000;
+    this.busyUntil[seat] = Date.now() + POKE_SPIN_MS + 1000;
+    (this.moneyQueue ||= []).push({ seat, delta: amount, gift: '', victim: mon, after: Date.now() + POKE_SPIN_MS });
+    this.tellCasino(seat, { game: 'doom', mon, amount });
+  }
+
+  // Ya murió: se entera toda la sala.
+  afterSacrifice({ seat, victim, delta }) {
+    if (this.closed) return;
+    this.say('Casino', `:casino: ${this.names[seat]} sacrificó a ${victim.name} (nivel ${victim.level}) por ₽ ${delta.toLocaleString('es')}`);
+    this.tellAll({ game: 'sacrificed', seat, mon: victim, amount: delta });
   }
 
   // Blackjack: la apuesta se cobra al repartir y el premio, al terminar.
